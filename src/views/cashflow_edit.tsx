@@ -7,9 +7,11 @@ import { formatZAR } from "../lib/money";
 import { label, shortLabel, fiscalYearOf } from "../lib/period";
 import { lineChart } from "../lib/charts";
 import { FinanceTabs } from "./income";
+import { DebitOrdersTab } from "./debit_orders";
+import type { DebitOrder } from "../lib/debit_orders";
 
 export type EntryMap = Map<string, Map<string, { amount: number; status: string }>>;
-export type ForecastTab = "overview" | "monthly" | "assumptions";
+export type ForecastTab = "overview" | "monthly" | "debits" | "assumptions";
 
 const srcLabel = (s: string): string =>
   s === "manual" ? "MANUAL" : s === "yoy" ? "prior-year trend" : s === "payroll" ? "payroll" : s === "ctc" ? "payroll CTC" : s === "avg" ? "historical avg" : s === "bank" ? "bank actual" : s === "none" ? "type to add" : "actual";
@@ -28,6 +30,7 @@ const Tabs: FC<{ active: ForecastTab }> = ({ active }) => (
   <div class="segmented" style="margin:16px 0 0">
     <a href="/app/finance/forecast" class={active === "overview" ? "seg active" : "seg"}>Overview</a>
     <a href="/app/finance/forecast?t=monthly" class={active === "monthly" ? "seg active" : "seg"}>Monthly forecast</a>
+    <a href="/app/finance/forecast?t=debits" class={active === "debits" ? "seg active" : "seg"}>Debit orders</a>
     <a href="/app/finance/forecast?t=assumptions" class={active === "assumptions" ? "seg active" : "seg"}>Assumptions &amp; scenarios</a>
   </div>
 );
@@ -49,7 +52,8 @@ export const ForecastPage: FC<{
   lastSync?: string | null;
   line?: string; // open the details drawer for this row key
   saved?: boolean;
-}> = ({ cf, settings, overrideCats, adjCats, entries, dealValues, dealCommValues, currentMonth, replaced, boundary, tab, facility, bankEstimate, lastSync, line, saved }) => {
+  debits?: { orders: DebitOrder[]; month: string; today: string }; // Debit orders tab
+}> = ({ cf, settings, overrideCats, adjCats, entries, dealValues, dealCommValues, currentMonth, replaced, boundary, tab, facility, bankEstimate, lastSync, line, saved, debits }) => {
   // Show the boundary FY's actual months (read-only context) before the editable forecast months.
   const actualMonths = cf.columns
     .filter((c) => !c.isForecast && fiscalYearOf(c.month) === fiscalYearOf(boundary))
@@ -379,6 +383,10 @@ export const ForecastPage: FC<{
               ) : null}
             </div>
           </>
+        ) : null}
+
+        {tab === "debits" && debits ? (
+          <DebitOrdersTab orders={debits.orders} month={debits.month} today={debits.today} bankEstimate={bankEstimate} facility={facility} />
         ) : null}
 
         {tab === "assumptions" ? (
