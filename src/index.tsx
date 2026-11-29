@@ -42,6 +42,7 @@ import { getAllMeta } from "./data/db";
 import { getSignedCookie, setSignedCookie } from "hono/cookie";
 import { PayrollReportPage, PayrollCapturePage, buildPayrollReport } from "./views/payroll";
 import { ForecastPage, type EntryMap, type ForecastTab } from "./views/cashflow_edit";
+import type { DebitOrder } from "./lib/debit_orders";
 import { FinanceOverviewPage } from "./views/finance_overview";
 import { ReceivablesPage, type CustomerRow } from "./views/receivables";
 import { AdminPage, DataQualityPage } from "./views/admin";
@@ -841,14 +842,47 @@ app.get("/app/finance/forecast", async (c) => {
     map.get(e.category_id)!.set(e.period, { amount: e.amount, status: "forecast" });
   }
   const tRaw = String(c.req.query("t") ?? "overview");
-  const tab: ForecastTab = tRaw === "monthly" || tRaw === "assumptions" ? tRaw : "overview";
+  const tab: ForecastTab = tRaw === "monthly" || tRaw === "assumptions" || tRaw === "debits" ? tRaw : "overview";
+  // Debit orders tab: the chosen month (default this month, SA time).
+  const today = new Date(Date.now() + 2 * 3600_000).toISOString().slice(0, 10);
+  const mRaw = String(c.req.query("m") ?? "");
+  const debits = tab === "debits"
+    ? {
+        orders: ((await c.env.DB.prepare("SELECT * FROM debit_orders ORDER BY active DESC, day, name").all<DebitOrder>()).results ?? []),
+        month: isPeriod(mRaw) ? mRaw : today.slice(0, 7),
+        today,
+      }
+    : undefined;
   return c.html(
     <ForecastPage cf={cf} settings={settings} overrideCats={overrideCats} adjCats={adjCats} entries={map}
       dealValues={dealValues} dealCommValues={dealCommValues} currentMonth={scheduled.coveredFrom} replaced={replaced} boundary={settings.actuals_through} tab={tab}
       facility={{ used: snapshot.facility.used, limit: snapshot.facility.limit }} bankEstimate={snapshot.cash.bankEstimate}
       lastSync={derived.lastSync ? formatDMYTime(derived.lastSync) : null}
-      line={c.req.query("line")} saved={c.req.query("saved") === "1"} />,
+      line={c.req.query("line")} saved={c.req.query("saved") === "1"} debits={debits} />,
   );
+});
+
+app.post("/app/finance/debit-orders/save", async (c) => {
+  const b = await c.req.parseBody();
+  const m = String(b.m ?? "");
+  const day = (v: unknown) => Math.min(31, Math.max(1, Math.round(Number(v) || 1)));
+  const txt = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+  const existing = (await c.env.DB.prepare("SELECT id FROM debit_orders").all<{ id: string }>()).results ?? [];
+  const stmts = [];
+  for (const { id } of existing) {
+    const name = txt(b[`n_${id}`]);
+    if (!name) continue;
+    stmts.push(c.env.DB.prepare(
+      "UPDATE debit_orders SET name = ?, day = ?, amount = ?, category = ?, notes = ?, active = ?, updated_at = datetime('now') WHERE id = ?",
+    ).bind(name, day(b[`d_${id}`]), Math.abs(parseMoney(String(b[`a_${id}`] ?? "")) ?? 0), txt(b[`c_${id}`]), txt(b[`x_${id}`]), b[`on_${id}`] === "1" ? 1 : 0, id));
+  }
+  const newName = txt(b.n_new);
+  if (newName) {
+    stmts.push(c.env.DB.prepare("INSERT INTO debit_orders (id, name, day, amount, category, notes) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(`do-${crypto.randomUUID()}`, newName, day(b.d_new), Math.abs(parseMoney(String(b.a_new ?? "")) ?? 0), txt(b.c_new), txt(b.x_new)));
+  }
+  if (stmts.length) await c.env.DB.batch(stmts);
+  return c.redirect(`/app/finance/forecast?t=debits${isPeriod(m) ? `&m=${m}` : ""}&saved=1`);
 });
 app.get("/app/accounts/edit", (c) => c.redirect("/app/finance/forecast?t=monthly"));
 
