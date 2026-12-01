@@ -1012,10 +1012,10 @@ app.get("/app/accounts/export.csv", async (c) => {
 // ---------- HR ----------
 
 app.get("/app/hr", async (c) => {
-  const [employees, warnings] = await Promise.all([listHrEmployees(c.env.DB), warningCounts(c.env.DB)]);
+  const [employees, warnings, payroll] = await Promise.all([listHrEmployees(c.env.DB), warningCounts(c.env.DB), listEmployees(c.env.DB)]);
   const showRaw = c.req.query("show");
   const show = showRaw === "left" || showRaw === "all" ? showRaw : "active";
-  return c.html(<HrDashboard employees={employees} warnings={warnings} now={new Date()} show={show} />);
+  return c.html(<HrDashboard employees={employees} warnings={warnings} payroll={payroll} now={new Date()} show={show} />);
 });
 
 app.post("/app/hr/employee", async (c) => {

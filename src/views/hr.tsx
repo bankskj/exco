@@ -1,5 +1,6 @@
 import type { FC } from "hono/jsx";
 import { Layout, DateField } from "./layout";
+import { type Employee as PayrollEmployee, TYPE_LABEL } from "../data/payroll";
 import { type HrEmployee, type HrNote, type HrDocument, type NoteKind, NOTE_KINDS, KIND_LABEL } from "../data/hr";
 import { hBars } from "../lib/charts";
 import { formatDMY } from "../lib/period";
@@ -93,9 +94,10 @@ document.querySelectorAll('[data-edit-toggle]').forEach(function(btn){
 export const HrDashboard: FC<{
   employees: HrEmployee[];
   warnings: Map<string, number>;
+  payroll: PayrollEmployee[];
   now: Date;
   show: "active" | "left" | "all";
-}> = ({ employees, warnings, now, show }) => {
+}> = ({ employees, warnings, payroll, now, show }) => {
   const active = employees.filter((e) => !e.end_date);
   const left = employees.filter((e) => e.end_date);
   const visible = show === "active" ? active : show === "left" ? left : employees;
@@ -105,6 +107,27 @@ export const HrDashboard: FC<{
   const exits12 = left.filter((e) => e.end_date! >= yearAgo).length;
   const avgTenureM = active.length ? active.reduce((s, e) => s + tenure(e, now).months, 0) / active.length : 0;
   const avgTenure = `${Math.floor(avgTenureM / 12)}y ${Math.round(avgTenureM % 12)}m`;
+
+  // Payroll ↔ HR correlation: payroll uses first names, HR full names.
+  // Match on the first name; skip when two payroll people share it.
+  const payrollByFirst = new Map<string, PayrollEmployee[]>();
+  for (const pe of payroll) {
+    const k = pe.name.trim().toLowerCase();
+    if (!payrollByFirst.has(k)) payrollByFirst.set(k, []);
+    payrollByFirst.get(k)!.push(pe);
+  }
+  const payrollOf = (e: HrEmployee): PayrollEmployee | null => {
+    const first = e.name.trim().split(/\s+/)[0].toLowerCase();
+    const hits = payrollByFirst.get(first) ?? [];
+    return hits.length === 1 ? hits[0] : null;
+  };
+  const matchedHrFirsts = new Set(
+    active.map((e) => (payrollOf(e) ? e.name.trim().split(/\s+/)[0].toLowerCase() : null)).filter((x): x is string => !!x),
+  );
+  const hrNotOnPayroll = active.filter((e) => !payrollOf(e));
+  const payrollActive = payroll.filter((pe) => pe.status === "active");
+  const payrollNotInHr = payrollActive.filter((pe) => !matchedHrFirsts.has(pe.name.trim().toLowerCase()));
+  const matchedCount = active.length - hrNotOnPayroll.length;
 
   const byGroup = (key: (e: HrEmployee) => string | null) => {
     const m = new Map<string, number>();
@@ -143,9 +166,32 @@ export const HrDashboard: FC<{
             <h3>Active by team</h3>
             <div dangerouslySetInnerHTML={{ __html: hBarsCount(byGroup((e) => e.team)) }} />
           </div>
-          <div class="card">
-            <h3>Active by position</h3>
-            <div dangerouslySetInnerHTML={{ __html: hBarsCount(byGroup((e) => e.position)) }} />
+          <div class="card" style="align-self:start">
+            <h3>Payroll link — HR vs capture sheet</h3>
+            <p class="muted" style="font-size:13px;margin:0 0 10px">
+              <strong class="pos">{matchedCount}</strong> of {active.length} active employees matched to the{" "}
+              <a href="/app/payroll/capture">payroll capture sheet</a> · {payrollActive.length} active on payroll
+              ({payrollNotInHr.length} payroll-only, usually contractors).
+            </p>
+            {hrNotOnPayroll.length > 0 ? (
+              <div style="margin-bottom:10px">
+                <strong style="font-size:13px" class="warn">In HR, not on payroll ({hrNotOnPayroll.length})</strong>
+                <div class="muted" style="font-size:13px">
+                  {hrNotOnPayroll.map((e, i) => <>{i > 0 ? ", " : ""}<a href={`/app/hr/${e.id}`}>{e.name}</a></>)}
+                </div>
+              </div>
+            ) : null}
+            {payrollNotInHr.length > 0 ? (
+              <div>
+                <strong style="font-size:13px">On payroll, no HR record ({payrollNotInHr.length})</strong>
+                <div class="muted" style="font-size:13px">
+                  {payrollNotInHr.map((pe, i) => <>{i > 0 ? ", " : ""}{pe.name} <span class="cellhint">({TYPE_LABEL[pe.type]})</span></>)}
+                </div>
+              </div>
+            ) : null}
+            {hrNotOnPayroll.length === 0 && payrollNotInHr.length === 0 ? (
+              <p class="pos" style="font-size:13px;margin:0">✓ The two registers match exactly.</p>
+            ) : null}
           </div>
         </div>
 
@@ -160,7 +206,7 @@ export const HrDashboard: FC<{
         <div class="tablewrap" style="margin-top:12px">
           <table class="grid">
             <thead>
-              <tr><th>Name</th><th>Position</th><th>Team</th><th>Manager</th><th>Started</th><th>Tenure</th><th>Status</th><th>Flags</th></tr>
+              <tr><th>Name</th><th>Position</th><th>Team</th><th>Manager</th><th>Started</th><th>Tenure</th><th>Status</th><th>Payroll</th><th>Flags</th></tr>
             </thead>
             <tbody>
               {visible.map((e) => {
@@ -174,6 +220,12 @@ export const HrDashboard: FC<{
                     <td>{fmtDate(e.start_date)}</td>
                     <td>{tenure(e, now).label}</td>
                     <td>{e.end_date ? <span class="badge cost">left {formatDMY(e.end_date)}</span> : <span class="badge income">active</span>}</td>
+                    <td>{(() => {
+                      const pe = payrollOf(e);
+                      if (!pe) return e.end_date ? <span class="muted">—</span> : <span class="badge cost" title="No matching first name on the payroll capture sheet">not on payroll</span>;
+                      if (pe.status === "inactive") return <a href="/app/payroll/capture"><span class="badge actual" title={pe.inactive_date ? `paid through ${pe.inactive_date.slice(0, 7)}` : ""}>payroll · ended</span></a>;
+                      return <a href="/app/payroll/capture"><span class={`badge type-${pe.type}`}>{TYPE_LABEL[pe.type]}</span></a>;
+                    })()}</td>
                     <td>{w > 0 ? <span class="badge kind-written_warning">⚠ {w}</span> : ""}</td>
                   </tr>
                 );
