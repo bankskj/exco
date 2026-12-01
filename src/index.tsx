@@ -39,6 +39,7 @@ import { RecurringPage } from "./views/recurring";
 import { projectSchedules, groupByDueMonth, RECURRING_HORIZON_MONTHS } from "./lib/recurring";
 import { authUrl, exchangeCode, persistTokens, ensureAccessToken, fetchConnections, fetchRepeatingBills, fetchRepeatingRaw, toSchedules, fetchVendorBillSummary, vendorToBill, fetchProfitAndLoss, fetchDebtorCohorts, fetchActualTxns, fetchVatOwing, type PnL, type PnLRow } from "./lib/xero";
 import { getAllMeta } from "./data/db";
+import { LOGO_PNG_B64 } from "./assets/logo";
 import { getSignedCookie, setSignedCookie } from "hono/cookie";
 import { PayrollReportPage, PayrollCapturePage, PayrollStaffPage, buildPayrollReport } from "./views/payroll";
 import { ForecastPage, type EntryMap, type ForecastTab } from "./views/cashflow_edit";
@@ -140,6 +141,13 @@ app.post("/logout", (c) => {
 });
 
 app.get("/healthz", (c) => c.json({ ok: true }));
+
+app.get("/logo.png", (c) => {
+  const bytes = Uint8Array.from(atob(LOGO_PNG_B64), (ch) => ch.charCodeAt(0));
+  return new Response(bytes, {
+    headers: { "Content-Type": "image/png", "Cache-Control": "public, max-age=86400, immutable" },
+  });
+});
 
 
 // --- Protected -----------------------------------------------------------

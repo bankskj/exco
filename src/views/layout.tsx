@@ -224,8 +224,7 @@ export const Layout: FC<
     <body>
       <div class="topbar">
         <a class="brand" href={authed ? "/app" : "/"} style="color:var(--text)">
-          <span class="logo">E</span>
-          <span>Exco</span>
+          <img src="/logo.png" alt="Exco" style="height:30px;width:auto;display:block" />
         </a>
         {authed ? (
           <nav class="mainnav">

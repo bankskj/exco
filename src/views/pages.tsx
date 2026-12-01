@@ -5,10 +5,7 @@ export const Landing: FC = () => (
   <Layout title="Welcome">
     <div class="container">
       <div class="card" style="text-align:center; padding:56px 28px; margin-top:32px">
-        <div class="logo" style="width:56px;height:56px;border-radius:14px;font-size:26px;margin:0 auto 20px;background:linear-gradient(135deg,var(--accent),var(--accent-2));display:grid;place-items:center;color:#0b0e13;font-weight:800">
-          E
-        </div>
-        <h1>Exco</h1>
+        <img src="/logo.png" alt="Exco" style="height:64px;width:auto;margin:0 auto 24px;display:block" />
         <p class="muted" style="max-width:520px;margin:0 auto 28px">
           Internal operations for Accounts, Payroll, and HR. Access is restricted to
           authorized Elula Online staff.
