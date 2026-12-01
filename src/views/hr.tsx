@@ -164,7 +164,7 @@ export const HrDashboard: FC<{
           <div class="segmented">
             <a href="/app/hr" class={show === "active" ? "seg active" : "seg"}>Active ({active.length})</a>
             <a href="/app/hr?show=left" class={show === "left" ? "seg active" : "seg"}>Left ({left.length})</a>
-            <a href="/app/hr?show=all" class={show === "all" ? "seg active" : "seg"}>All</a>
+            <a href="/app/hr?show=all" class={show === "all" ? "seg active" : "seg"}>All ({employees.length})</a>
           </div>
         </div>
 
