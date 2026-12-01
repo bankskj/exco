@@ -121,14 +121,6 @@ export const HrDashboard: FC<{
     const hits = payrollByFirst.get(first) ?? [];
     return hits.length === 1 ? hits[0] : null;
   };
-  const matchedHrFirsts = new Set(
-    active.map((e) => (payrollOf(e) ? e.name.trim().split(/\s+/)[0].toLowerCase() : null)).filter((x): x is string => !!x),
-  );
-  const hrNotOnPayroll = active.filter((e) => !payrollOf(e));
-  const payrollActive = payroll.filter((pe) => pe.status === "active");
-  const payrollNotInHr = payrollActive.filter((pe) => !matchedHrFirsts.has(pe.name.trim().toLowerCase()));
-  const matchedCount = active.length - hrNotOnPayroll.length;
-
   const byGroup = (key: (e: HrEmployee) => string | null) => {
     const m = new Map<string, number>();
     for (const e of active) {
@@ -155,44 +147,16 @@ export const HrDashboard: FC<{
           <a class="btn btn-sm" href="/app/hr/export.csv">⬇ Export CSV</a>
         </div>
 
-        <div class="kpis section-block">
-          <Kpi label="Active headcount" value={String(active.length)} sub={`${employees.length} on record`} />
-          <Kpi label="Avg tenure (active)" value={avgTenure} />
-          <Kpi label="Joined · last 12 mo" value={String(joins12)} tone="pos" />
-          <Kpi label="Left · last 12 mo" value={String(exits12)} tone={exits12 > 0 ? "neg" : ""} />
-        </div>
-
-        <div class="grid section-block" style="grid-template-columns:1fr 1fr;gap:18px">
+        <div class="grid section-block" style="grid-template-columns:1fr 1fr;gap:18px;align-items:stretch">
+          <div class="kpis" style="grid-template-columns:repeat(2,1fr)">
+            <Kpi label="Active headcount" value={String(active.length)} sub={`${employees.length} on record`} />
+            <Kpi label="Avg tenure (active)" value={avgTenure} />
+            <Kpi label="Joined · last 12 mo" value={String(joins12)} tone="pos" />
+            <Kpi label="Left · last 12 mo" value={String(exits12)} tone={exits12 > 0 ? "neg" : ""} />
+          </div>
           <div class="card">
             <h3>Active by team</h3>
             <div dangerouslySetInnerHTML={{ __html: hBarsCount(byGroup((e) => e.team)) }} />
-          </div>
-          <div class="card" style="align-self:start">
-            <h3>Payroll link — HR vs capture sheet</h3>
-            <p class="muted" style="font-size:13px;margin:0 0 10px">
-              <strong class="pos">{matchedCount}</strong> of {active.length} active employees matched to the{" "}
-              <a href="/app/payroll/capture">payroll capture sheet</a> · {payrollActive.length} active on payroll
-              ({payrollNotInHr.length} payroll-only, usually contractors).
-            </p>
-            {hrNotOnPayroll.length > 0 ? (
-              <div style="margin-bottom:10px">
-                <strong style="font-size:13px" class="warn">In HR, not on payroll ({hrNotOnPayroll.length})</strong>
-                <div class="muted" style="font-size:13px">
-                  {hrNotOnPayroll.map((e, i) => <>{i > 0 ? ", " : ""}<a href={`/app/hr/${e.id}`}>{e.name}</a></>)}
-                </div>
-              </div>
-            ) : null}
-            {payrollNotInHr.length > 0 ? (
-              <div>
-                <strong style="font-size:13px">On payroll, no HR record ({payrollNotInHr.length})</strong>
-                <div class="muted" style="font-size:13px">
-                  {payrollNotInHr.map((pe, i) => <>{i > 0 ? ", " : ""}{pe.name} <span class="cellhint">({TYPE_LABEL[pe.type]})</span></>)}
-                </div>
-              </div>
-            ) : null}
-            {hrNotOnPayroll.length === 0 && payrollNotInHr.length === 0 ? (
-              <p class="pos" style="font-size:13px;margin:0">✓ The two registers match exactly.</p>
-            ) : null}
           </div>
         </div>
 
