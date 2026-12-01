@@ -762,6 +762,7 @@ export type XeroBillingRevenueRow = {
   fxRate: number | null;
   amountFxC: number | null;
   status: string;
+  tracking: string | null; // JSON {"Category":"Option"} when the line is tracked
 };
 
 export type XeroBillingCostRow = {
@@ -778,9 +779,10 @@ export type XeroBillingCostRow = {
   fxRate: number | null;
   amountFxC: number | null;
   status: string;
+  tracking: string | null; // JSON {"Category":"Option"} when the line is tracked
 };
 
-export type XeroAccount = { code: string; name: string; type: string; cls: string | null };
+export type XeroAccount ={ code: string; name: string; type: string; cls: string | null };
 
 /** Rate-limit-aware GET for the billing sync (mirrors fetchActualTxns). Calls run SEQUENTIALLY — Xero rejects concurrent bursts. */
 function billingGet(accessToken: string, tenantId: string) {
@@ -819,6 +821,23 @@ export async function fetchChartOfAccounts(accessToken: string, tenantId: string
   return out;
 }
 
+export type XeroTrackingCategory = { name: string; options: string[] };
+
+/** GET /TrackingCategories — active categories and their active options. */
+export async function fetchTrackingCategories(accessToken: string, tenantId: string): Promise<XeroTrackingCategory[]> {
+  const get = billingGet(accessToken, tenantId);
+  const data = await get("https://api.xero.com/api.xro/2.0/TrackingCategories");
+  const out: XeroTrackingCategory[] = [];
+  for (const tc of data?.TrackingCategories ?? []) {
+    if (String(tc.Status ?? "ACTIVE") !== "ACTIVE") continue;
+    out.push({
+      name: String(tc.Name ?? ""),
+      options: (tc.Options ?? []).filter((o: any) => String(o.Status ?? "ACTIVE") === "ACTIVE").map((o: any) => String(o.Name ?? "")),
+    });
+  }
+  return out;
+}
+
 /**
  * Every billing-relevant LINE since `sinceISO` (YYYY-MM-DD): ACCREC invoices
  * and RECEIVE bank txns (revenue), ACCPAY bills and SPEND bank txns (costs),
@@ -850,7 +869,20 @@ export async function fetchBillingDocs(
   const ACTIVE = new Set(["AUTHORISED", "PAID"]); // BankTransactions only ever reach AUTHORISED
   const REMOVED = new Set(["VOIDED", "DELETED"]);
 
-  type LinePiece = { sourceRef: string; glCode: string | null; description: string | null; amountC: number; fxRate: number | null; amountFxC: number | null };
+  type LinePiece = { sourceRef: string; glCode: string | null; description: string | null; amountC: number; fxRate: number | null; amountFxC: number | null; tracking: string | null };
+
+  /** Invoice lines carry Tracking as [{Name, Option}]; bank-txn lines as [{Name, Option}] too. */
+  const extractTracking = (li: any): string | null => {
+    const arr = li.Tracking ?? li.TrackingCategories ?? [];
+    if (!Array.isArray(arr) || !arr.length) return null;
+    const obj: Record<string, string> = {};
+    for (const t of arr) {
+      const name = String(t.Name ?? t.TrackingCategoryName ?? "").trim();
+      const option = String(t.Option ?? t.TrackingOptionName ?? "").trim();
+      if (name && option) obj[name] = option;
+    }
+    return Object.keys(obj).length ? JSON.stringify(obj) : null;
+  };
 
   const extractLines = (doc: any, docId: string, negate: boolean): LinePiece[] => {
     const inclusive = String(doc.LineAmountTypes ?? "") === "Inclusive";
@@ -872,6 +904,7 @@ export async function fetchBillingDocs(
         amountC: fx ? Math.round((excl / (rate || 1)) * 100) : Math.round(excl * 100),
         fxRate: fx ? rate : null,
         amountFxC: fx ? Math.round(excl * 100) : null,
+        tracking: extractTracking(li),
       });
     });
     return out;
@@ -893,7 +926,7 @@ export async function fetchBillingDocs(
     for (const li of extractLines(doc, docId, negate)) {
       revenue.set(li.sourceRef, {
         sourceRef: li.sourceRef, xeroDocId: docId, docNumber, docType, txnDate, contactName, xeroContactId,
-        glCode: li.glCode, description: li.description, amountC: li.amountC, currency, fxRate: li.fxRate, amountFxC: li.amountFxC, status,
+        glCode: li.glCode, description: li.description, amountC: li.amountC, currency, fxRate: li.fxRate, amountFxC: li.amountFxC, status, tracking: li.tracking,
       });
     }
   };
@@ -913,7 +946,7 @@ export async function fetchBillingDocs(
     for (const li of extractLines(doc, docId, negate)) {
       costs.set(li.sourceRef, {
         sourceRef: li.sourceRef, xeroDocId: docId, docKind, txnDate, supplier, reference,
-        glCode: li.glCode, description: li.description, amountC: li.amountC, currency, fxRate: li.fxRate, amountFxC: li.amountFxC, status,
+        glCode: li.glCode, description: li.description, amountC: li.amountC, currency, fxRate: li.fxRate, amountFxC: li.amountFxC, status, tracking: li.tracking,
       });
     }
   };

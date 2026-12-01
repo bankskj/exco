@@ -21,7 +21,7 @@ import type {
   TargetKind,
   Treatment,
 } from "../lib/billing_types";
-import { fetchBillingDocs, fetchChartOfAccounts } from "../lib/xero";
+import { fetchBillingDocs, fetchChartOfAccounts, fetchTrackingCategories } from "../lib/xero";
 import type { XeroBillingRevenueRow } from "../lib/xero";
 import { applyRuleSplits, firstMatchingRule } from "../lib/billing_rules";
 import type { MatchableLine, SplitPiece } from "../lib/billing_rules";
@@ -444,6 +444,14 @@ export async function syncBillingLedgers(env: { DB: D1Database }, accessToken: s
   }
   await runBatches(db, heals);
 
+  // Tracking category definitions (e.g. Director: Kevin/Dom/Walter) so reports
+  // can show every option, including ones with no tagged spend yet.
+  try {
+    await setMeta(db, "tracking_categories", JSON.stringify(await fetchTrackingCategories(accessToken, tenantId)));
+  } catch {
+    // settings scope hiccup must not fail the sync; last stored value stands
+  }
+
   const docs = await fetchBillingDocs(accessToken, tenantId, sinceISO, modifiedSince);
 
   // Unknown GL codes referenced by rows -> provisional categories (class-aware).
@@ -495,6 +503,7 @@ export async function syncBillingLedgers(env: { DB: D1Database }, accessToken: s
       fxRate: r.fxRate,
       amountFxC: r.amountFxC === null ? null : -r.amountFxC,
       status: r.status,
+      tracking: r.tracking,
     });
   }
   docs.costs.push(...refundRows);
@@ -524,12 +533,12 @@ export async function syncBillingLedgers(env: { DB: D1Database }, accessToken: s
   // Upserts. project_id (revenue) is a manual override and is NEVER updated;
   // client_id/employee_id follow the mappings (source of truth) on every sync.
   const revStmt = db.prepare(
-    "INSERT INTO revenue_lines (id, period, txn_date, source, source_ref, xero_doc_id, doc_number, doc_type, contact_name, xero_contact_id, client_id, gl_code, description, amount_c, currency, fx_rate, amount_fx_c, status) VALUES (?, ?, ?, 'xero', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
-      "ON CONFLICT(source_ref) DO UPDATE SET period = excluded.period, txn_date = excluded.txn_date, xero_doc_id = excluded.xero_doc_id, doc_number = excluded.doc_number, doc_type = excluded.doc_type, contact_name = excluded.contact_name, xero_contact_id = excluded.xero_contact_id, client_id = excluded.client_id, gl_code = excluded.gl_code, description = excluded.description, amount_c = excluded.amount_c, currency = excluded.currency, fx_rate = excluded.fx_rate, amount_fx_c = excluded.amount_fx_c, status = excluded.status, updated_at = datetime('now')",
+    "INSERT INTO revenue_lines (id, period, txn_date, source, source_ref, xero_doc_id, doc_number, doc_type, contact_name, xero_contact_id, client_id, gl_code, description, amount_c, currency, fx_rate, amount_fx_c, status, tracking) VALUES (?, ?, ?, 'xero', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+      "ON CONFLICT(source_ref) DO UPDATE SET period = excluded.period, txn_date = excluded.txn_date, xero_doc_id = excluded.xero_doc_id, doc_number = excluded.doc_number, doc_type = excluded.doc_type, contact_name = excluded.contact_name, xero_contact_id = excluded.xero_contact_id, client_id = excluded.client_id, gl_code = excluded.gl_code, description = excluded.description, amount_c = excluded.amount_c, currency = excluded.currency, fx_rate = excluded.fx_rate, amount_fx_c = excluded.amount_fx_c, status = excluded.status, tracking = excluded.tracking, updated_at = datetime('now')",
   );
   const costStmt = db.prepare(
-    "INSERT INTO cost_lines (id, period, txn_date, source, source_ref, xero_doc_id, doc_kind, supplier, reference, description, gl_code, employee_id, amount_c, currency, fx_rate, amount_fx_c) VALUES (?, ?, ?, 'xero', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
-      "ON CONFLICT(source_ref) DO UPDATE SET period = excluded.period, txn_date = excluded.txn_date, xero_doc_id = excluded.xero_doc_id, doc_kind = excluded.doc_kind, supplier = excluded.supplier, reference = excluded.reference, description = excluded.description, gl_code = excluded.gl_code, employee_id = excluded.employee_id, amount_c = excluded.amount_c, currency = excluded.currency, fx_rate = excluded.fx_rate, amount_fx_c = excluded.amount_fx_c, updated_at = datetime('now')",
+    "INSERT INTO cost_lines (id, period, txn_date, source, source_ref, xero_doc_id, doc_kind, supplier, reference, description, gl_code, employee_id, amount_c, currency, fx_rate, amount_fx_c, tracking) VALUES (?, ?, ?, 'xero', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+      "ON CONFLICT(source_ref) DO UPDATE SET period = excluded.period, txn_date = excluded.txn_date, xero_doc_id = excluded.xero_doc_id, doc_kind = excluded.doc_kind, supplier = excluded.supplier, reference = excluded.reference, description = excluded.description, gl_code = excluded.gl_code, employee_id = excluded.employee_id, amount_c = excluded.amount_c, currency = excluded.currency, fx_rate = excluded.fx_rate, amount_fx_c = excluded.amount_fx_c, tracking = excluded.tracking, updated_at = datetime('now')",
   );
 
   const upserts: D1PreparedStatement[] = [];
@@ -554,7 +563,7 @@ export async function syncBillingLedgers(env: { DB: D1Database }, accessToken: s
       continue;
     }
     keep(keptRev, r.xeroDocId, r.sourceRef);
-    upserts.push(revStmt.bind(uuid(), period, r.txnDate, r.sourceRef, r.xeroDocId, r.docNumber, r.docType, r.contactName, r.xeroContactId, resolveClient(r), r.glCode, r.description, r.amountC, r.currency, r.fxRate, r.amountFxC, r.status));
+    upserts.push(revStmt.bind(uuid(), period, r.txnDate, r.sourceRef, r.xeroDocId, r.docNumber, r.docType, r.contactName, r.xeroContactId, resolveClient(r), r.glCode, r.description, r.amountC, r.currency, r.fxRate, r.amountFxC, r.status, r.tracking));
     revCount++;
   }
   for (const r of docs.costs) {
@@ -564,7 +573,7 @@ export async function syncBillingLedgers(env: { DB: D1Database }, accessToken: s
       continue;
     }
     keep(keptCost, r.xeroDocId, r.sourceRef);
-    upserts.push(costStmt.bind(uuid(), period, r.txnDate, r.sourceRef, r.xeroDocId, r.docKind, r.supplier, r.reference, r.description, r.glCode, resolveEmployee(r.supplier, r.reference, r.description), r.amountC, r.currency, r.fxRate, r.amountFxC));
+    upserts.push(costStmt.bind(uuid(), period, r.txnDate, r.sourceRef, r.xeroDocId, r.docKind, r.supplier, r.reference, r.description, r.glCode, resolveEmployee(r.supplier, r.reference, r.description), r.amountC, r.currency, r.fxRate, r.amountFxC, r.tracking));
     costCount++;
   }
   await runBatches(db, upserts);
@@ -634,7 +643,7 @@ export async function syncBillingLedgers(env: { DB: D1Database }, accessToken: s
     const notClosed2 = closedList.length ? ` AND r.period NOT IN (${closedList.map(() => "?").join(",")})` : "";
     const bad = ((await db
       .prepare(
-        `SELECT r.id, r.period, r.txn_date, r.source_ref, r.xero_doc_id, r.contact_name, r.doc_number, r.description, r.gl_code, r.amount_c, r.currency, r.fx_rate, r.amount_fx_c, g.treatment FROM revenue_lines r JOIN gl_categories g ON g.code = r.gl_code WHERE r.doc_type = 'RECEIVE' AND g.kind != 'revenue'${notClosed2}`,
+        `SELECT r.id, r.period, r.txn_date, r.source_ref, r.xero_doc_id, r.contact_name, r.doc_number, r.description, r.gl_code, r.amount_c, r.currency, r.fx_rate, r.amount_fx_c, r.tracking, g.treatment FROM revenue_lines r JOIN gl_categories g ON g.code = r.gl_code WHERE r.doc_type = 'RECEIVE' AND g.kind != 'revenue'${notClosed2}`,
       )
       .bind(...closedList)
       .all()).results ?? []) as any[];
@@ -644,9 +653,9 @@ export async function syncBillingLedgers(env: { DB: D1Database }, accessToken: s
         fixes.push(
           db
             .prepare(
-              "INSERT OR IGNORE INTO cost_lines (id, period, txn_date, source, source_ref, xero_doc_id, doc_kind, supplier, reference, description, gl_code, amount_c, currency, fx_rate, amount_fx_c) VALUES (?, ?, ?, 'xero', ?, ?, 'refund', ?, ?, ?, ?, ?, ?, ?, ?)",
+              "INSERT OR IGNORE INTO cost_lines (id, period, txn_date, source, source_ref, xero_doc_id, doc_kind, supplier, reference, description, gl_code, amount_c, currency, fx_rate, amount_fx_c, tracking) VALUES (?, ?, ?, 'xero', ?, ?, 'refund', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
-            .bind(uuid(), r.period, r.txn_date, r.source_ref, r.xero_doc_id, r.contact_name, r.doc_number, r.description, r.gl_code, -Number(r.amount_c), r.currency, r.fx_rate, r.amount_fx_c == null ? null : -Number(r.amount_fx_c)),
+            .bind(uuid(), r.period, r.txn_date, r.source_ref, r.xero_doc_id, r.contact_name, r.doc_number, r.description, r.gl_code, -Number(r.amount_c), r.currency, r.fx_rate, r.amount_fx_c == null ? null : -Number(r.amount_fx_c), r.tracking ?? null),
         );
       }
       fixes.push(db.prepare("DELETE FROM revenue_lines WHERE id = ?").bind(r.id));
@@ -1060,6 +1069,8 @@ export async function listRevenueLinesForPeriods(db: D1Database, periods: string
 export type CostLineView = CostLine & {
   sourceRef: string | null;
   xeroDocId: string | null;
+  /** JSON {"Category":"Option"} as captured from Xero tracking; null = untracked. */
+  tracking: string | null;
   currency: string;
   fxRate: number | null;
   amountFxC: number | null;
@@ -1093,6 +1104,7 @@ export async function listCostLinesForPeriods(db: D1Database, periods: string[])
     ...mapCostLine(r),
     sourceRef: r.source_ref ?? null,
     xeroDocId: r.xero_doc_id ?? null,
+    tracking: r.tracking ?? null,
     currency: String(r.currency ?? "ZAR"),
     fxRate: r.fx_rate ?? null,
     amountFxC: r.amount_fx_c ?? null,

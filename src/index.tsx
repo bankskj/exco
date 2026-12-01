@@ -69,7 +69,7 @@ import {
 import { getActor } from "./auth";
 import { ClientsSummaryPage, ClientTrackerPage, ProjectViewPage, type BillingPeriodKey, type TrackerAggregate } from "./views/clients";
 import { AllocationsPage, type AllocationsPageProps } from "./views/allocations";
-import { CostInboxPage, CostRulesPage, type CostInboxTab, type CostInboxLine, type CostRuleListRow, type CostRuleEditing, type CostRulePreviewRow } from "./views/costs";
+import { CostInboxPage, CostRulesPage, DirectorSpendPage, type CostInboxTab, type CostInboxLine, type CostRuleListRow, type CostRuleEditing, type CostRulePreviewRow, type DirectorSpendGroup } from "./views/costs";
 import { RevenueLinesPage, type RevenueLineRow } from "./views/revenue_lines";
 import { ClientsSettingsPage, type SettingsClient } from "./views/clients_settings";
 import { ClientClosePage, type CloseCheck } from "./views/clients_close";
@@ -2985,6 +2985,72 @@ app.get("/app/costs", async (c) => {
       staffOptions={employees.map((e: { id: string; name: string }) => ({ id: e.id, name: e.name }))}
       openSplit={c.req.query("split") ?? null}
     />,
+  );
+});
+
+// Director spend: lines whose Xero "Director" tracking option is set, grouped
+// per director over the selected billing window. Options come from the synced
+// category definition so a director with no tagged spend still shows at R 0.
+app.get("/app/costs/directors", async (c) => {
+  const db = c.env.DB;
+  const pKey = billingPeriodKey(c.req.query("p") ?? "fy");
+  const { months, label: periodLabel } = billingWindow(pKey);
+  const [lines, catsRaw] = await Promise.all([listCostLinesForPeriods(db, months), getMeta(db, "tracking_categories")]);
+  let knownOptions: string[] = [];
+  try {
+    const cats = JSON.parse(catsRaw || "[]") as { name: string; options: string[] }[];
+    knownOptions = cats.find((t) => t.name.toLowerCase() === "director")?.options ?? [];
+  } catch {
+    knownOptions = [];
+  }
+  const byDirector = new Map<string, DirectorSpendGroup>();
+  const groupFor = (name: string): DirectorSpendGroup => {
+    let g = byDirector.get(name);
+    if (!g) {
+      g = { name, totalC: 0, months: [], lines: [] };
+      byDirector.set(name, g);
+    }
+    return g;
+  };
+  for (const name of knownOptions) groupFor(name);
+  let windowTotalC = 0;
+  const monthTotals = new Map<string, Map<string, number>>();
+  for (const l of lines) {
+    windowTotalC += l.amountC;
+    if (!l.tracking) continue;
+    let opt: string | null = null;
+    try {
+      const t = JSON.parse(l.tracking) as Record<string, string>;
+      for (const [cat, o] of Object.entries(t)) if (cat.toLowerCase() === "director") opt = o;
+    } catch {
+      opt = null;
+    }
+    if (!opt) continue;
+    const g = groupFor(opt);
+    g.totalC += l.amountC;
+    g.lines.push({
+      id: l.id,
+      txnDate: l.txnDate,
+      supplier: l.supplier,
+      description: l.description,
+      glCode: l.glCode,
+      reportGroup: l.reportGroup ?? "Unmapped",
+      docKind: l.docKind,
+      amountC: l.amountC,
+    });
+    const mt = monthTotals.get(opt) ?? new Map<string, number>();
+    mt.set(l.period, (mt.get(l.period) ?? 0) + l.amountC);
+    monthTotals.set(opt, mt);
+  }
+  const groups = [...byDirector.values()]
+    .map((g) => ({
+      ...g,
+      months: [...(monthTotals.get(g.name) ?? new Map<string, number>()).entries()].sort().map(([period, totalC]) => ({ period, totalC })),
+      lines: g.lines.sort((a, b) => (a.txnDate < b.txnDate ? 1 : -1)),
+    }))
+    .sort((a, b) => b.totalC - a.totalC);
+  return c.html(
+    <DirectorSpendPage periodKey={pKey} periodLabel={periodLabel} groups={groups} windowTotalC={windowTotalC} categoryKnown={knownOptions.length > 0} />,
   );
 });
 

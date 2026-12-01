@@ -1,7 +1,7 @@
 import type { FC } from "hono/jsx";
 import { Layout, Info } from "./layout";
 import { formatZAR } from "../lib/money";
-import { formatDMY } from "../lib/period";
+import { formatDMY, shortLabel } from "../lib/period";
 import { BillingPeriodTabs, type BillingPeriodKey } from "./clients";
 
 /** Cents → whole-rand display (cents only appear in drill-downs). */
@@ -106,7 +106,10 @@ export const CostInboxPage: FC<CostInboxPageProps> = ({
               <Info text="Unassigned direct costs fall to General Sales until you assign them to a project, the overhead pool, or exclude them. Save as rule to auto-assign the same supplier next month." />
             </p>
           </div>
-          <a class="btn btn-sm" style="margin-top:16px" href="/app/costs/rules">Rules →</a>
+          <div class="row" style="gap:8px;margin-top:16px">
+            <a class="btn btn-sm" href="/app/costs/directors">Director spend →</a>
+            <a class="btn btn-sm" href="/app/costs/rules">Rules →</a>
+          </div>
         </div>
 
         <div class="row section-block" style="gap:10px;align-items:center">
@@ -589,3 +592,138 @@ export const CostRulesPage: FC<CostRulesPageProps> = ({ rules, editing, projects
     </div>
   </Layout>
 );
+
+// ---------------------------------------------------------------------------
+// Director spend — Xero "Director" tracking category report
+// ---------------------------------------------------------------------------
+
+export type DirectorSpendLine = {
+  id: string;
+  txnDate: string;
+  supplier: string | null;
+  description: string | null;
+  glCode: string | null;
+  reportGroup: string;
+  docKind: string | null;
+  amountC: number;
+};
+
+export type DirectorSpendGroup = {
+  name: string;
+  totalC: number;
+  months: { period: string; totalC: number }[];
+  lines: DirectorSpendLine[];
+};
+
+export type DirectorSpendPageProps = {
+  periodKey: BillingPeriodKey;
+  periodLabel: string;
+  groups: DirectorSpendGroup[];
+  /** Window cost total across all lines, tagged or not, for the share stat. */
+  windowTotalC: number;
+  /** True once a Director tracking category is known from Xero. */
+  categoryKnown: boolean;
+};
+
+export const DirectorSpendPage: FC<DirectorSpendPageProps> = ({ periodKey, periodLabel, groups, windowTotalC, categoryKnown }) => {
+  const taggedC = groups.reduce((s, g) => s + g.totalC, 0);
+  return (
+    <Layout title="Director spend" authed section="clients" wide>
+      <div class="container" style="max-width:1100px">
+        <div class="row spread">
+          <div>
+            <h1 style="margin-top:12px">Director spend</h1>
+            <p class="muted" style="margin-top:0">
+              Business expenses absorbed by the company, tagged per director with the Xero{" "}
+              <strong>Director</strong> tracking category.{" "}
+              <Info text="Tag the line in Xero (bill or spend-money line → Director: Kevin/Dom/Walter). Tagged documents flow in on the next sync; untagged lines simply don't appear here. The tag doesn't move the cost in the P&L — it stays in its GL account." />
+            </p>
+          </div>
+          <a class="btn btn-sm" style="margin-top:16px" href="/app/costs?p=fy">Cost inbox →</a>
+        </div>
+
+        <div class="row section-block" style="gap:10px;align-items:center">
+          <BillingPeriodTabs active={periodKey} base="/app/costs/directors" />
+        </div>
+
+        <div class="grid section-block" style={`grid-template-columns:repeat(${Math.max(groups.length + 1, 2)},minmax(150px,1fr));gap:12px`}>
+          {groups.map((g) => (
+            <div class="kpi">
+              <div class="k-label">{g.name}</div>
+              <div class="k-value">{R(g.totalC)}</div>
+              <div class="k-sub muted">{g.lines.length ? `${g.lines.length} line(s) · ${periodLabel}` : `nothing tagged · ${periodLabel}`}</div>
+            </div>
+          ))}
+          <div class="kpi">
+            <div class="k-label">All directors</div>
+            <div class="k-value">{R(taggedC)}</div>
+            <div class="k-sub muted">{windowTotalC > 0 ? `${((taggedC / windowTotalC) * 100).toFixed(1)}% of ${R(windowTotalC)} total costs` : periodLabel}</div>
+          </div>
+        </div>
+
+        {!categoryKnown ? (
+          <div class="callout section-block">
+            No <strong>Director</strong> tracking category seen from Xero yet — it syncs in with the next Xero sync, then tagged lines appear here.
+          </div>
+        ) : null}
+
+        {groups.map((g) => (
+          <div class="card section-block">
+            <div class="row spread">
+              <h3 style="margin:0">{g.name}</h3>
+              <strong>{R(g.totalC)}</strong>
+            </div>
+            {g.months.length > 1 ? (
+              <p class="muted" style="font-size:12px;margin:6px 0 0">
+                {g.months.map((m) => `${shortLabel(m.period)} ${R(m.totalC)}`).join(" · ")}
+              </p>
+            ) : null}
+            {g.lines.length === 0 ? (
+              <p class="muted" style="font-size:13px;margin:10px 0 0">Nothing tagged to {g.name} in {periodLabel}.</p>
+            ) : (
+              <div class="tablewrap" style="margin-top:10px">
+                <table class="grid">
+                  <thead>
+                    <tr>
+                      <th style="text-align:left">Date</th>
+                      <th style="text-align:left">Supplier</th>
+                      <th style="text-align:left">Description</th>
+                      <th style="text-align:left">Account</th>
+                      <th style="text-align:left">Type</th>
+                      <th>Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {g.lines.map((l) => {
+                      const desc = l.description ?? "";
+                      return (
+                        <tr>
+                          <td style="text-align:left">{formatDMY(l.txnDate)}</td>
+                          <td style="text-align:left">{l.supplier ?? <span class="muted">—</span>}</td>
+                          <td style="text-align:left;max-width:300px;overflow:hidden;text-overflow:ellipsis" title={desc}>
+                            {desc.length > 60 ? `${desc.slice(0, 60)}…` : desc || <span class="muted">—</span>}
+                          </td>
+                          <td style="text-align:left">
+                            {l.glCode ?? "—"} <span class="muted" style="font-size:11px">{l.reportGroup}</span>
+                          </td>
+                          <td style="text-align:left">{l.docKind ?? "—"}</td>
+                          <td class={`num ${l.amountC < 0 ? "neg" : ""}`}>{R(l.amountC)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        ))}
+
+        <p class="muted" style="font-size:12px">
+          How this works: in Xero, open the bill or spend-money transaction, and on the expense line choose{" "}
+          <strong>Director → Kevin / Dom / Walter</strong>. Editing a document updates it in Xero, so the next
+          Exco sync re-fetches it and the tag lands here — no manual import. Amounts are excl. VAT, matching the P&amp;L.
+        </p>
+      </div>
+    </Layout>
+  );
+};
