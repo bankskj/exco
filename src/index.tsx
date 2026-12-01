@@ -40,7 +40,7 @@ import { projectSchedules, groupByDueMonth, RECURRING_HORIZON_MONTHS } from "./l
 import { authUrl, exchangeCode, persistTokens, ensureAccessToken, fetchConnections, fetchRepeatingBills, fetchRepeatingRaw, toSchedules, fetchVendorBillSummary, vendorToBill, fetchProfitAndLoss, fetchDebtorCohorts, fetchActualTxns, fetchVatOwing, type PnL, type PnLRow } from "./lib/xero";
 import { getAllMeta } from "./data/db";
 import { getSignedCookie, setSignedCookie } from "hono/cookie";
-import { PayrollReportPage, PayrollCapturePage, buildPayrollReport } from "./views/payroll";
+import { PayrollReportPage, PayrollCapturePage, PayrollStaffPage, buildPayrollReport } from "./views/payroll";
 import { ForecastPage, type EntryMap, type ForecastTab } from "./views/cashflow_edit";
 import type { DebitOrder } from "./lib/debit_orders";
 import { FinanceOverviewPage } from "./views/finance_overview";
@@ -323,6 +323,13 @@ app.get("/app/payroll/capture", async (c) => {
   const tRaw = c.req.query("type");
   const typeFilter = EMPLOYEE_TYPES.includes(tRaw as any) ? (tRaw as (typeof EMPLOYEE_TYPES)[number]) : null;
   const gridPeriods = seq(from, months);
+  return c.html(
+    <PayrollCapturePage employees={employees} report={report} gridPeriods={gridPeriods} from={from} months={months} metric={metric} typeFilter={typeFilter} saved={c.req.query("saved") === "1"} />,
+  );
+});
+
+app.get("/app/payroll/staff", async (c) => {
+  const employees = await listEmployees(c.env.DB);
   const imp = c.req.query("import");
   let importMsg: string | undefined;
   if (imp === "err") importMsg = "Import failed — upload a CSV with at least a Name column (use the export as a template).";
@@ -330,9 +337,7 @@ app.get("/app/payroll/capture", async (c) => {
     const m = imp.match(/^(\d+)u-(\d+)c$/);
     if (m) importMsg = `Import complete: ${m[1]} employee(s) updated, ${m[2]} created.`;
   }
-  return c.html(
-    <PayrollCapturePage employees={employees} report={report} gridPeriods={gridPeriods} from={from} months={months} metric={metric} typeFilter={typeFilter} saved={c.req.query("saved") === "1"} importMsg={importMsg} />,
-  );
+  return c.html(<PayrollStaffPage employees={employees} saved={c.req.query("saved") === "1"} importMsg={importMsg} />);
 });
 
 app.post("/app/payroll/save", async (c) => {
@@ -387,7 +392,7 @@ app.post("/app/payroll/employee", async (c) => {
       status: String(b.status ?? "active"),
     });
   }
-  return c.redirect("/app/payroll/capture");
+  return c.redirect("/app/payroll/staff");
 });
 
 app.post("/app/payroll/employees/save", async (c) => {
@@ -424,7 +429,7 @@ app.post("/app/payroll/employees/save", async (c) => {
       if (status === "inactive" && inactive_date) await pruneEntriesAfter(c.env.DB, e.id, inactive_date.slice(0, 7));
     }
   }
-  return c.redirect("/app/payroll/capture?saved=1");
+  return c.redirect("/app/payroll/staff?saved=1");
 });
 
 app.get("/app/payroll/employees.csv", async (c) => {
@@ -451,11 +456,11 @@ app.get("/app/payroll/employees.csv", async (c) => {
 app.post("/app/payroll/employees/import", async (c) => {
   const body = await c.req.parseBody();
   const f = body.file;
-  if (!(f instanceof File)) return c.redirect("/app/payroll/capture?import=err");
+  if (!(f instanceof File)) return c.redirect("/app/payroll/staff?import=err");
   let text = await f.text();
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   const rows = parseCsv(text);
-  if (rows.length < 2) return c.redirect("/app/payroll/capture?import=err");
+  if (rows.length < 2) return c.redirect("/app/payroll/staff?import=err");
 
   // Map columns by header name (case/space tolerant).
   const header = rows[0].map((h) => h.trim().toLowerCase());
@@ -468,7 +473,7 @@ app.post("/app/payroll/employees/import", async (c) => {
   const iPaye = col("default paye", "paye");
   const iNett = col("default nett", "nett");
   const iStatus = col("status");
-  if (iName === -1) return c.redirect("/app/payroll/capture?import=err");
+  if (iName === -1) return c.redirect("/app/payroll/staff?import=err");
 
   const employees = await listEmployees(c.env.DB);
   const byId = new Map(employees.map((e) => [e.id, e]));
@@ -513,7 +518,7 @@ app.post("/app/payroll/employees/import", async (c) => {
       created++;
     }
   }
-  return c.redirect(`/app/payroll/capture?import=${updated}u-${created}c`);
+  return c.redirect(`/app/payroll/staff?import=${updated}u-${created}c`);
 });
 
 app.post("/app/payroll/paye/fill", async (c) => {
@@ -530,14 +535,14 @@ app.post("/app/payroll/employee/type", async (c) => {
   const id = String(b.id ?? "");
   const type = EMPLOYEE_TYPES.includes(String(b.type) as any) ? String(b.type) : "za";
   if (id) await setEmployeeType(c.env.DB, id, type);
-  return c.redirect("/app/payroll/capture");
+  return c.redirect("/app/payroll/staff");
 });
 
 app.post("/app/payroll/employee/delete", async (c) => {
   const b = await c.req.parseBody();
   const id = String(b.id ?? "");
   if (id) await deleteEmployee(c.env.DB, id);
-  return c.redirect("/app/payroll/capture");
+  return c.redirect("/app/payroll/staff");
 });
 
 app.get("/app/payroll/export.csv", async (c) => {

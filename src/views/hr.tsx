@@ -146,6 +146,7 @@ export const HrDashboard: FC<{
             <div class="segmented" style="margin:12px 0 10px">
               <a href="/app/payroll" class="seg">Payroll report</a>
               <a href="/app/payroll/capture" class="seg">Capture</a>
+              <a href="/app/payroll/staff" class="seg">Staff setup</a>
               <a href="/app/hr" class="seg active">Employees</a>
             </div>
             <h1 style="margin:0 0 8px">People · Employees</h1>

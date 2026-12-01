@@ -84,10 +84,11 @@ const Kpi: FC<{ label: string; value: string; sub?: string; tone?: string }> = (
   </div>
 );
 
-const SubNav: FC<{ active: "report" | "capture" }> = ({ active }) => (
+const SubNav: FC<{ active: "report" | "capture" | "staff" }> = ({ active }) => (
   <div class="segmented" style="margin:14px 0 4px">
     <a href="/app/payroll" class={active === "report" ? "seg active" : "seg"}>Payroll report</a>
     <a href="/app/payroll/capture" class={active === "capture" ? "seg active" : "seg"}>Capture</a>
+    <a href="/app/payroll/staff" class={active === "staff" ? "seg active" : "seg"}>Staff setup</a>
     <a href="/app/hr" class="seg">Employees</a>
   </div>
 );
@@ -205,8 +206,7 @@ export const PayrollCapturePage: FC<{
   metric: Metric;
   typeFilter: EmployeeType | null;
   saved?: boolean;
-  importMsg?: string;
-}> = ({ employees, report, gridPeriods, from, months, metric, typeFilter, saved, importMsg }) => {
+}> = ({ employees, report, gridPeriods, from, months, metric, typeFilter, saved }) => {
   const visible = typeFilter ? employees.filter((e) => e.type === typeFilter) : employees;
   const cellVal = (empId: string, p: string) => report.matrix.get(empId)?.get(p);
   // Months after the last captured one are "planned": blank cells fall back to
@@ -270,7 +270,6 @@ export const PayrollCapturePage: FC<{
         <SubNav active="capture" />
 
         {saved ? <div class="callout section-block">✓ Changes saved.</div> : null}
-        {importMsg ? <div class="callout section-block">{importMsg}</div> : null}
 
         <div class="row spread section-block">
           <div class="row" style="gap:10px">
@@ -401,11 +400,27 @@ export const PayrollCapturePage: FC<{
           ) : null}
         </form>
 
-        <EmployeeManager employees={employees} />
       </div>
     </Layout>
   );
 };
+
+/** Staff setup — the payroll register: names, types, CTC, PAYE defaults, status. */
+export const PayrollStaffPage: FC<{ employees: Employee[]; saved?: boolean; importMsg?: string }> = ({ employees, saved, importMsg }) => (
+  <Layout title="Payroll · Staff setup" authed section="people" wide>
+    <div class="container">
+      <h1 style="margin-top:12px">Payroll · Staff setup</h1>
+      <p class="muted" style="margin-top:0">
+        The payroll register behind the <a href="/app/payroll/capture">capture sheet</a>: types, CTC, default PAYE,
+        status and paid-through months. HR records live under <a href="/app/hr">Employees</a>.
+      </p>
+      <SubNav active="staff" />
+      {saved ? <div class="callout section-block">✓ Changes saved.</div> : null}
+      {importMsg ? <div class="callout section-block">{importMsg}</div> : null}
+      <EmployeeManager employees={employees} />
+    </div>
+  </Layout>
+);
 
 const EmployeeManager: FC<{ employees: Employee[] }> = ({ employees }) => (
   <div class="section-block card">
