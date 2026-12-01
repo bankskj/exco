@@ -406,7 +406,11 @@ export const PayrollCapturePage: FC<{
 };
 
 /** Staff setup — the payroll register: names, types, CTC, PAYE defaults, status. */
-export const PayrollStaffPage: FC<{ employees: Employee[]; saved?: boolean; importMsg?: string }> = ({ employees, saved, importMsg }) => (
+export const PayrollStaffPage: FC<{ employees: Employee[]; show: "active" | "inactive" | "all"; saved?: boolean; importMsg?: string }> = ({ employees, show, saved, importMsg }) => {
+  const nActive = employees.filter((e) => e.status === "active").length;
+  const nInactive = employees.length - nActive;
+  const visible = show === "all" ? employees : employees.filter((e) => e.status === show);
+  return (
   <Layout title="Payroll · Staff setup" authed section="people" wide>
     <div class="container">
       <h1 style="margin-top:12px">Payroll · Staff setup</h1>
@@ -417,12 +421,18 @@ export const PayrollStaffPage: FC<{ employees: Employee[]; saved?: boolean; impo
       <SubNav active="staff" />
       {saved ? <div class="callout section-block">✓ Changes saved.</div> : null}
       {importMsg ? <div class="callout section-block">{importMsg}</div> : null}
-      <EmployeeManager employees={employees} />
+      <div class="segmented section-block">
+        <a href="/app/payroll/staff" class={show === "active" ? "seg active" : "seg"}>Active ({nActive})</a>
+        <a href="/app/payroll/staff?show=inactive" class={show === "inactive" ? "seg active" : "seg"}>Inactive ({nInactive})</a>
+        <a href="/app/payroll/staff?show=all" class={show === "all" ? "seg active" : "seg"}>All ({employees.length})</a>
+      </div>
+      <EmployeeManager employees={visible} show={show} />
     </div>
   </Layout>
-);
+  );
+};
 
-const EmployeeManager: FC<{ employees: Employee[] }> = ({ employees }) => (
+const EmployeeManager: FC<{ employees: Employee[]; show?: string }> = ({ employees, show }) => (
   <div class="section-block card">
     <div class="row spread">
       <h3 style="margin:0">Employees</h3>
@@ -455,7 +465,7 @@ const EmployeeManager: FC<{ employees: Employee[] }> = ({ employees }) => (
 
     {/* Bulk-edit form: inputs below associate via form="empbulk" so per-row
         Delete forms don't nest inside it (nested forms are invalid HTML). */}
-    <form id="empbulk" method="post" action="/app/payroll/employees/save"></form>
+    <form id="empbulk" method="post" action="/app/payroll/employees/save"><input type="hidden" name="show" value={show ?? "active"} /></form>
     <div class="tablewrap">
       <table class="grid">
         <thead>

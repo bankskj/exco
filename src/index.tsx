@@ -330,6 +330,8 @@ app.get("/app/payroll/capture", async (c) => {
 
 app.get("/app/payroll/staff", async (c) => {
   const employees = await listEmployees(c.env.DB);
+  const showRaw = c.req.query("show");
+  const show = showRaw === "inactive" || showRaw === "all" ? showRaw : "active";
   const imp = c.req.query("import");
   let importMsg: string | undefined;
   if (imp === "err") importMsg = "Import failed — upload a CSV with at least a Name column (use the export as a template).";
@@ -337,7 +339,7 @@ app.get("/app/payroll/staff", async (c) => {
     const m = imp.match(/^(\d+)u-(\d+)c$/);
     if (m) importMsg = `Import complete: ${m[1]} employee(s) updated, ${m[2]} created.`;
   }
-  return c.html(<PayrollStaffPage employees={employees} saved={c.req.query("saved") === "1"} importMsg={importMsg} />);
+  return c.html(<PayrollStaffPage employees={employees} show={show} saved={c.req.query("saved") === "1"} importMsg={importMsg} />);
 });
 
 app.post("/app/payroll/save", async (c) => {
@@ -429,7 +431,7 @@ app.post("/app/payroll/employees/save", async (c) => {
       if (status === "inactive" && inactive_date) await pruneEntriesAfter(c.env.DB, e.id, inactive_date.slice(0, 7));
     }
   }
-  return c.redirect("/app/payroll/staff?saved=1");
+  return c.redirect(`/app/payroll/staff?saved=1${["inactive","all"].includes(String(b.show)) ? `&show=${b.show}` : ""}`);
 });
 
 app.get("/app/payroll/employees.csv", async (c) => {
