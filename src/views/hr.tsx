@@ -254,22 +254,23 @@ export const HrDashboard: FC<{
 
 /** Count variant of hBars (no currency formatting). */
 function hBarsCount(items: { label: string; value: number }[]): string {
-  const W = 400;
-  const rowH = 30;
-  const H = Math.max(rowH, items.length * rowH) + 8;
-  const labelW = 150;
-  const barMax = W - labelW - 50;
+  const W = 340;
+  const rowH = 21;
+  const H = Math.max(rowH, items.length * rowH) + 6;
+  const labelW = 130;
+  const barMax = W - labelW - 40;
   const max = Math.max(1, ...items.map((i) => i.value));
   let out = "";
   items.forEach((it, i) => {
-    const y = 6 + i * rowH;
+    const y = 4 + i * rowH;
     const w = (it.value / max) * barMax;
     const esc = it.label.replace(/&/g, "&amp;").replace(/</g, "&lt;");
-    out += `<text x="0" y="${y + 15}" fill="#9aa7b4" font-size="12">${esc.slice(0, 20)}</text>`;
-    out += `<rect x="${labelW}" y="${y + 4}" width="${w.toFixed(1)}" height="16" rx="3" fill="#4f8cff" opacity="0.85"/>`;
-    out += `<text x="${labelW + w + 6}" y="${y + 16}" fill="#e6edf3" font-size="12">${it.value}</text>`;
+    out += `<text x="0" y="${y + 11}" fill="#9aa7b4" font-size="11">${esc.slice(0, 18)}</text>`;
+    out += `<rect x="${labelW}" y="${y + 2}" width="${w.toFixed(1)}" height="11" rx="2" fill="#4f8cff" opacity="0.85"/>`;
+    out += `<text x="${labelW + w + 6}" y="${y + 11}" fill="#e6edf3" font-size="11">${it.value}</text>`;
   });
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" preserveAspectRatio="xMinYMin meet" font-family="-apple-system,Segoe UI,Roboto,sans-serif" role="img">${out}</svg>`;
+  // Fixed pixel width: don't let a wide card inflate the bars.
+  return `<svg viewBox="0 0 ${W} ${H}" width="${W}" style="max-width:100%" preserveAspectRatio="xMinYMin meet" font-family="-apple-system,Segoe UI,Roboto,sans-serif" role="img">${out}</svg>`;
 }
 
 // ---- employee file --------------------------------------------------------
