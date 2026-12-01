@@ -96,11 +96,10 @@ export const HrDashboard: FC<{
   warnings: Map<string, number>;
   payroll: PayrollEmployee[];
   now: Date;
-  show: "active" | "left" | "all";
+  show: "active" | "left" | "all" | "payend";
 }> = ({ employees, warnings, payroll, now, show }) => {
   const active = employees.filter((e) => !e.end_date);
   const left = employees.filter((e) => e.end_date);
-  const visible = show === "active" ? active : show === "left" ? left : employees;
 
   const yearAgo = new Date(now.getTime() - 365 * 24 * 3600 * 1000).toISOString().slice(0, 10);
   const joins12 = employees.filter((e) => e.start_date && e.start_date >= yearAgo).length;
@@ -121,6 +120,10 @@ export const HrDashboard: FC<{
     const hits = payrollByFirst.get(first) ?? [];
     return hits.length === 1 ? hits[0] : null;
   };
+  // Still in HR as active, but their payroll record has ended (or is missing).
+  const payrollEnded = active.filter((e) => payrollOf(e)?.status !== "active");
+  const visible =
+    show === "active" ? active : show === "left" ? left : show === "payend" ? payrollEnded : employees;
   const byGroup = (key: (e: HrEmployee) => string | null) => {
     const m = new Map<string, number>();
     for (const e of active) {
@@ -164,6 +167,7 @@ export const HrDashboard: FC<{
           <div class="segmented">
             <a href="/app/hr" class={show === "active" ? "seg active" : "seg"}>Active ({active.length})</a>
             <a href="/app/hr?show=left" class={show === "left" ? "seg active" : "seg"}>Left ({left.length})</a>
+            <a href="/app/hr?show=payend" class={show === "payend" ? "seg active" : "seg"} title="Active in HR but the payroll record is inactive or missing">Payroll ended ({payrollEnded.length})</a>
             <a href="/app/hr?show=all" class={show === "all" ? "seg active" : "seg"}>All ({employees.length})</a>
           </div>
         </div>

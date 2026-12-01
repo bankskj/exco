@@ -339,7 +339,8 @@ app.get("/app/payroll/staff", async (c) => {
     const m = imp.match(/^(\d+)u-(\d+)c$/);
     if (m) importMsg = `Import complete: ${m[1]} employee(s) updated, ${m[2]} created.`;
   }
-  return c.html(<PayrollStaffPage employees={employees} show={show} saved={c.req.query("saved") === "1"} importMsg={importMsg} />);
+  const msg = c.req.query("msg") ? decodeURIComponent(String(c.req.query("msg"))) : undefined;
+  return c.html(<PayrollStaffPage employees={employees} show={show} saved={c.req.query("saved") === "1"} importMsg={importMsg ?? msg} />);
 });
 
 app.post("/app/payroll/save", async (c) => {
@@ -543,8 +544,28 @@ app.post("/app/payroll/employee/type", async (c) => {
 app.post("/app/payroll/employee/delete", async (c) => {
   const b = await c.req.parseBody();
   const id = String(b.id ?? "");
-  if (id) await deleteEmployee(c.env.DB, id);
-  return c.redirect("/app/payroll/staff");
+  if (!id) return c.redirect("/app/payroll/staff");
+  // Billing tables reference employees without cascade — a referenced person
+  // can't be deleted, only made inactive (their history must stay allocatable).
+  const refs = await c.env.DB
+    .prepare(
+      `SELECT (SELECT COUNT(*) FROM staff_payees WHERE employee_id = ?1)
+            + (SELECT COUNT(*) FROM staff_allocations WHERE employee_id = ?1)
+            + (SELECT COUNT(*) FROM cost_lines WHERE employee_id = ?1)
+            + (SELECT COUNT(*) FROM cost_splits WHERE employee_id = ?1)
+            + (SELECT COUNT(*) FROM cost_rule_splits WHERE employee_id = ?1) AS n`,
+    )
+    .bind(id)
+    .first<{ n: number }>();
+  if ((refs?.n ?? 0) > 0) {
+    return c.redirect(`/app/payroll/staff?msg=${encodeURIComponent("Can't delete — this person has billing history (payee aliases, cost lines or splits). Set them inactive instead; their history stays intact.")}`);
+  }
+  try {
+    await deleteEmployee(c.env.DB, id);
+  } catch (e) {
+    return c.redirect(`/app/payroll/staff?msg=${encodeURIComponent(`Delete failed: ${e instanceof Error ? e.message : "unknown error"}`)}`);
+  }
+  return c.redirect("/app/payroll/staff?msg=Deleted.");
 });
 
 app.get("/app/payroll/export.csv", async (c) => {
@@ -1021,7 +1042,7 @@ app.get("/app/accounts/export.csv", async (c) => {
 app.get("/app/hr", async (c) => {
   const [employees, warnings, payroll] = await Promise.all([listHrEmployees(c.env.DB), warningCounts(c.env.DB), listEmployees(c.env.DB)]);
   const showRaw = c.req.query("show");
-  const show = showRaw === "left" || showRaw === "all" ? showRaw : "active";
+  const show = showRaw === "left" || showRaw === "all" || showRaw === "payend" ? showRaw : "active";
   return c.html(<HrDashboard employees={employees} warnings={warnings} payroll={payroll} now={new Date()} show={show} />);
 });
 
