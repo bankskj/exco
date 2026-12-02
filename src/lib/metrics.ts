@@ -88,11 +88,13 @@ export function dealValue(d: Commission, linesInvoiced: Map<string, number>): nu
  *   quote/po  → estimated
  *   invoice   → earned (requires a real invoice nett)
  *   paid      → payable
+ *   commpaid  → settled (commission paid out to staff — no longer owed)
  */
-export function commissionState(d: Commission): "none" | "estimated" | "earned" | "payable" {
+export function commissionState(d: Commission): "none" | "estimated" | "earned" | "payable" | "settled" {
   const c = commissionOf(d);
   if (c == null || c === 0) return "none";
   if (d.stage === "expired") return "none"; // lost deal — nothing owed
+  if (d.stage === "commpaid") return "settled";
   if (d.stage === "quote" || d.stage === "accepted" || d.stage === "po") return "estimated";
   if ((d.invoice_nett ?? 0) <= 0) return "estimated"; // invoiced stage without a nett — not earned yet
   return d.stage === "paid" ? "payable" : "earned";
@@ -235,7 +237,7 @@ export function buildSnapshot(i: SnapshotInputs): Snapshot {
       potential: stageSum("quote"),
       committed: stageSum("accepted") + stageSum("po"),
       billed: stageSum("invoice"),
-      collected: stageSum("paid"),
+      collected: stageSum("paid") + stageSum("commpaid"),
       commissionEstimated,
       commissionEarned,
     },

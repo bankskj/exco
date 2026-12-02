@@ -1,10 +1,12 @@
 import { uuid } from "./db";
 
-export const COMM_STAGES = ["quote", "accepted", "po", "invoice", "paid", "expired"] as const;
+export const COMM_STAGES = ["quote", "accepted", "po", "invoice", "paid", "commpaid", "expired"] as const;
 export type CommStage = (typeof COMM_STAGES)[number];
-export const STAGE_LABEL: Record<CommStage, string> = { quote: "Quote", accepted: "Accepted", po: "PO", invoice: "Invoice", paid: "Paid", expired: "Expired" };
+export const STAGE_LABEL: Record<CommStage, string> = { quote: "Quote", accepted: "Accepted", po: "PO", invoice: "Invoice", paid: "Paid", commpaid: "Comm paid", expired: "Expired" };
 /** Closed stages: no longer forecast, not open, no commission owed. */
-export const isClosedStage = (stage: string) => stage === "paid" || stage === "expired";
+export const isClosedStage = (stage: string) => stage === "paid" || stage === "commpaid" || stage === "expired";
+/** Deal money received (commission may or may not be paid out yet). */
+export const isPaidStage = (stage: string) => stage === "paid" || stage === "commpaid";
 
 export const TX_TYPES = ["Quote", "Purchase Order", "Supplier Invoice", "Customer Invoice", "Payment", "Credit", "Other"];
 

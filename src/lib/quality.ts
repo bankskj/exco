@@ -152,13 +152,13 @@ export function buildQualityReport(i: {
   );
 
   // ---- Deals & commission (tests 12 & 13) --------------------------------------------
-  const noNett = i.deals.filter((d) => d.include_forecast && d.expected_payment && d.stage !== "paid" && d.stage !== "expired" && (d.invoice_nett ?? 0) <= 0);
+  const noNett = i.deals.filter((d) => d.include_forecast && d.expected_payment && d.stage !== "paid" && d.stage !== "commpaid" && d.stage !== "expired" && (d.invoice_nett ?? 0) <= 0);
   checks.push(
     noNett.length
       ? { group: "Pipeline", name: "Forecastable deals have a value", status: "warn", detail: `${noNett.length} deal(s) marked for the forecast with an expected payment date but no invoice nett — they contribute R 0: ${noNett.slice(0, 5).map((d) => d.allocation).join(", ")}.` }
       : { group: "Pipeline", name: "Forecastable deals have a value", status: "ok", detail: "Every forecast-included deal with an expected date has a value." },
   );
-  const commBad = i.deals.filter((d) => (d.stage === "invoice" || d.stage === "paid") && (d.invoice_nett ?? 0) <= 0 && (commissionOf(d) ?? 0) > 0);
+  const commBad = i.deals.filter((d) => (d.stage === "invoice" || d.stage === "paid" || d.stage === "commpaid") && (d.invoice_nett ?? 0) <= 0 && (commissionOf(d) ?? 0) > 0);
   checks.push(
     commBad.length
       ? { group: "Pipeline", name: "Commission consistency", status: "warn", detail: `${commBad.length} invoiced deal(s) show commission with a zero invoice nett — commission stays "estimated" until the nett is captured: ${commBad.map((d) => d.allocation).join(", ")}.` }

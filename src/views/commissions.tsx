@@ -15,7 +15,7 @@ const Kpi: FC<{ label: string; value: string; sub?: string; tone?: string }> = (
 );
 
 const StageBadge: FC<{ stage: string }> = ({ stage }) => {
-  const cls = stage === "expired" ? "cost" : stage === "paid" ? "income" : stage === "invoice" ? "recurring" : stage === "po" || stage === "accepted" ? "forecast" : "actual";
+  const cls = stage === "expired" ? "cost" : stage === "paid" || stage === "commpaid" ? "income" : stage === "invoice" ? "recurring" : stage === "po" || stage === "accepted" ? "forecast" : "actual";
   return <span class={`badge ${cls}`}>{STAGE_LABEL[stage as keyof typeof STAGE_LABEL] ?? stage}</span>;
 };
 
@@ -43,8 +43,9 @@ export const CommissionsPage: FC<{
   const totInvoiced = all.reduce((s, x) => s + x.t.invoiced, 0);
   const totPaid = all.reduce((s, x) => s + x.t.paid, 0);
   const commEarnedTot = all.reduce((s, x) => { const st = commissionState(x.d); return s + (st === "earned" || st === "payable" ? x.t.commEarned ?? 0 : 0); }, 0);
+  const commSettledTot = all.reduce((s, x) => (commissionState(x.d) === "settled" ? s + (x.t.commEarned ?? 0) : s), 0);
   const commEstTot = all.reduce((s, x) => (commissionState(x.d) === "estimated" ? s + (x.t.commEarned ?? 0) : s), 0);
-  const openDeals = visibleDeals.filter((d) => d.stage !== "paid" && d.stage !== "expired").length;
+  const openDeals = visibleDeals.filter((d) => d.stage !== "paid" && d.stage !== "commpaid" && d.stage !== "expired").length;
   const stageStat = (stage: string) => {
     const ds = visibleDeals.filter((d) => d.stage === stage);
     return { n: ds.length, v: ds.reduce((s, d) => s + valueOf(d), 0) };
@@ -53,7 +54,7 @@ export const CommissionsPage: FC<{
   const stAccepted = stageStat("accepted");
   const stPo = stageStat("po");
   const stInvoice = stageStat("invoice");
-  const stPaid = stageStat("paid");
+  const stPaid = (() => { const a = stageStat("paid"), b = stageStat("commpaid"); return { n: a.n + b.n, v: a.v + b.v }; })();
   // Client breakdown (always across all deals)
   const byClient = new Map<string, { n: number; v: number }>();
   for (const d of deals) {
@@ -100,7 +101,7 @@ export const CommissionsPage: FC<{
           <Kpi label="Ledger invoiced" value={formatZAR(totInvoiced)} sub={`${formatZAR(totInvoiced - totPaid)} outstanding`} />
           <Kpi label="Ledger paid" value={formatZAR(totPaid)} />
           <Kpi label="Commission owed to staff" value={formatZAR(commEarnedTot)} tone={commEarnedTot > 0 ? "warn" : ""}
-            sub={`on invoiced/paid deals · potential ${formatZAR(commEstTot)} on quotes/POs`} />
+            sub={`on invoiced/paid deals · ${formatZAR(commSettledTot)} already paid out · potential ${formatZAR(commEstTot)} on quotes/POs`} />
           <Kpi label="Open deals" value={String(openDeals)} sub={`${visibleDeals.length} shown`} />
         </div>
 
@@ -194,7 +195,7 @@ export const CommissionsPage: FC<{
                         title={d.comm_amount != null ? "Manually set — clear to return to % × nett" : "Auto: % × invoice nett — type to override"}
                         style="width:90px;text-align:right" />
                       {(() => { const st = commissionState(d); return st === "none" ? null :
-                        <div class="cellhint">{st === "estimated" ? "potential" : st === "earned" ? "owed — invoiced" : "payable — deal paid"}</div>; })()}
+                        <div class="cellhint">{st === "estimated" ? "potential" : st === "earned" ? "owed — invoiced" : st === "settled" ? "paid out to staff" : "payable — deal paid"}</div>; })()}
                     </td>
                     <td>
                       <form method="post" action="/app/accounts/deals/delete" style="margin:0"
