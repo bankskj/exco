@@ -152,7 +152,7 @@ export function buildQualityReport(i: {
   );
 
   // ---- Deals & commission (tests 12 & 13) --------------------------------------------
-  const noNett = i.deals.filter((d) => d.include_forecast && d.expected_payment && d.stage !== "paid" && (d.invoice_nett ?? 0) <= 0);
+  const noNett = i.deals.filter((d) => d.include_forecast && d.expected_payment && d.stage !== "paid" && d.stage !== "expired" && (d.invoice_nett ?? 0) <= 0);
   checks.push(
     noNett.length
       ? { group: "Pipeline", name: "Forecastable deals have a value", status: "warn", detail: `${noNett.length} deal(s) marked for the forecast with an expected payment date but no invoice nett — they contribute R 0: ${noNett.slice(0, 5).map((d) => d.allocation).join(", ")}.` }

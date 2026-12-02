@@ -92,6 +92,7 @@ export function dealValue(d: Commission, linesInvoiced: Map<string, number>): nu
 export function commissionState(d: Commission): "none" | "estimated" | "earned" | "payable" {
   const c = commissionOf(d);
   if (c == null || c === 0) return "none";
+  if (d.stage === "expired") return "none"; // lost deal — nothing owed
   if (d.stage === "quote" || d.stage === "accepted" || d.stage === "po") return "estimated";
   if ((d.invoice_nett ?? 0) <= 0) return "estimated"; // invoiced stage without a nett — not earned yet
   return d.stage === "paid" ? "payable" : "earned";

@@ -15,7 +15,7 @@ const Kpi: FC<{ label: string; value: string; sub?: string; tone?: string }> = (
 );
 
 const StageBadge: FC<{ stage: string }> = ({ stage }) => {
-  const cls = stage === "paid" ? "income" : stage === "invoice" ? "recurring" : stage === "po" || stage === "accepted" ? "forecast" : "actual";
+  const cls = stage === "expired" ? "cost" : stage === "paid" ? "income" : stage === "invoice" ? "recurring" : stage === "po" || stage === "accepted" ? "forecast" : "actual";
   return <span class={`badge ${cls}`}>{STAGE_LABEL[stage as keyof typeof STAGE_LABEL] ?? stage}</span>;
 };
 
@@ -44,7 +44,7 @@ export const CommissionsPage: FC<{
   const totPaid = all.reduce((s, x) => s + x.t.paid, 0);
   const commEarnedTot = all.reduce((s, x) => { const st = commissionState(x.d); return s + (st === "earned" || st === "payable" ? x.t.commEarned ?? 0 : 0); }, 0);
   const commEstTot = all.reduce((s, x) => (commissionState(x.d) === "estimated" ? s + (x.t.commEarned ?? 0) : s), 0);
-  const openDeals = visibleDeals.filter((d) => d.stage !== "paid").length;
+  const openDeals = visibleDeals.filter((d) => d.stage !== "paid" && d.stage !== "expired").length;
   const stageStat = (stage: string) => {
     const ds = visibleDeals.filter((d) => d.stage === stage);
     return { n: ds.length, v: ds.reduce((s, d) => s + valueOf(d), 0) };

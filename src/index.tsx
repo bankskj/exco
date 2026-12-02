@@ -32,7 +32,7 @@ import { SpendDetailPage, type SpendVendorRow, type SpendDoc } from "./views/mon
 import { IncomePage, type ExpenseBucket } from "./views/income";
 import { CashLiquidityPage } from "./views/cashflow_derived";
 import { CommissionsPage } from "./views/commissions";
-import { listCommissions, createCommission, setCommissionStage, setCommissionAmounts, updateCommissionDetails, deleteCommission, setIncludeForecast, listAllLines, addLine, deleteLine, COMM_STAGES, commissionOf } from "./data/commissions";
+import { listCommissions, createCommission, setCommissionStage, setCommissionAmounts, updateCommissionDetails, deleteCommission, setIncludeForecast, listAllLines, addLine, deleteLine, COMM_STAGES, commissionOf, isClosedStage } from "./data/commissions";
 import { buildDerivedCashflow } from "./lib/cashflow_engine";
 import { listRepeatingSchedules, replaceRepeatingSchedules } from "./data/repeating";
 import { RecurringPage } from "./views/recurring";
@@ -717,7 +717,7 @@ async function loadDerived(env: Bindings, basis: "cash" | "accrual" = "cash") {
   const deals = await listCommissions(env.DB);
   const dealValues = new Map<string, number>();
   for (const d of deals) {
-    if (d.stage === "paid" || !d.include_forecast || !d.expected_payment || d.invoice_nett == null) continue;
+    if (isClosedStage(d.stage) || !d.include_forecast || !d.expected_payment || d.invoice_nett == null) continue;
     const m = d.expected_payment.slice(0, 7);
     dealValues.set(m, (dealValues.get(m) ?? 0) + d.invoice_nett);
   }
@@ -728,7 +728,7 @@ async function loadDerived(env: Bindings, basis: "cash" | "accrual" = "cash") {
   // as a cost in the same month as the deal's expected payment.
   const dealCommValues = new Map<string, number>();
   for (const d of deals) {
-    if (d.stage === "paid" || !d.include_forecast || !d.expected_payment) continue;
+    if (isClosedStage(d.stage) || !d.include_forecast || !d.expected_payment) continue;
     const comm = commissionOf(d);
     if (!comm) continue;
     const m = d.expected_payment.slice(0, 7);
