@@ -92,8 +92,7 @@ export const CommissionsPage: FC<{
 
         <div class="kpis section-block" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
           <Kpi label="Potential — quoted" value={formatZAR(stQuote.v)} sub={`${stQuote.n} deal(s) · least certain`} />
-          <Kpi label="Accepted — awaiting PO" value={formatZAR(stAccepted.v)} sub={`${stAccepted.n} deal(s)`} />
-          <Kpi label="Committed — PO received" value={formatZAR(stPo.v)} sub={`${stPo.n} deal(s)`} tone="warn" />
+          <Kpi label="Committed — accepted / PO" value={formatZAR(stAccepted.v + stPo.v)} sub={`${stAccepted.n + stPo.n} deal(s) · ${stAccepted.n} accepted, ${stPo.n} PO`} tone="warn" />
           <Kpi label="Billed — invoiced" value={formatZAR(stInvoice.v)} sub={`${stInvoice.n} deal(s) awaiting payment`} />
           <Kpi label="Collected — paid" value={formatZAR(stPaid.v)} sub={`${stPaid.n} deal(s) done`} tone="pos" />
         </div>
