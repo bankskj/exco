@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 import type { AppEnv, Bindings } from "./types";
+import { parsePayeeMode } from "./lib/payees";
 import { checkPassword, startSession, endSession, isAuthed, requireAuth } from "./auth";
 import { Landing, Login } from "./views/pages";
 import { Dashboard } from "./views/dashboard";
@@ -2498,7 +2499,7 @@ app.post("/app/clients/settings/staff", settingsAction("staff", async (c, b, act
   await setEmployeeBillingSettings(c.env.DB, String(b.employee ?? ""), target, parseMoney(String(b.loading_pct ?? "0")) || 0, actor);
 }));
 app.post("/app/clients/settings/payee", settingsAction("staff", async (c, b, actor) => {
-  const mode = b.match_mode === "exact" ? "exact" : b.match_mode === "word" ? "word" : "contains";
+  const mode = parsePayeeMode(b.match_mode);
   await addStaffPayee(c.env.DB, String(b.employee ?? ""), String(b.match_text ?? "").trim(), mode, actor);
 }));
 app.post("/app/clients/settings/payees/seed", settingsAction("staff", async (c, _b, actor) => {
@@ -3142,7 +3143,7 @@ app.post("/app/costs/split", async (c) => {
 app.post("/app/costs/map-payee", async (c) => {
   const b = await c.req.parseBody();
   try {
-    await addStaffPayee(c.env.DB, String(b.employee ?? ""), String(b.match_text ?? "").trim(), b.match_mode === "exact" ? "exact" : b.match_mode === "word" ? "word" : "contains", (await getActor(c)) ?? "");
+    await addStaffPayee(c.env.DB, String(b.employee ?? ""), String(b.match_text ?? "").trim(), parsePayeeMode(b.match_mode), (await getActor(c)) ?? "");
   } catch (e) {
     return billing409(c, e);
   }

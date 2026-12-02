@@ -41,7 +41,7 @@ export type SettingsStaff = {
   name: string;
   defaultTarget: "general" | "overhead";
   loadingPct: number;
-  payees: { id: string; matchText: string; matchMode: "exact" | "contains" | "word" }[];
+  payees: { id: string; matchText: string; matchMode: "exact" | "contains" | "word" | "exclude" }[];
 };
 
 export type SettingsTab = "clients" | "contacts" | "accounts" | "staff" | "overhead";
@@ -386,8 +386,8 @@ export const ClientsSettingsPage: FC<ClientsSettingsPageProps> = ({
                         {s.payees.map((p) => (
                           <form method="post" action="/app/clients/settings/payee/delete" style="display:inline-block;margin:0 6px 4px 0">
                             <input type="hidden" name="id" value={p.id} />
-                            <span class="badge actual" title={p.matchMode}>
-                              {p.matchText}
+                            <span class={`badge ${p.matchMode === "exclude" ? "cost" : "actual"}`} title={p.matchMode === "exclude" ? "Exclude: lines containing this are never this person's pay" : p.matchMode}>
+                              {p.matchMode === "exclude" ? `not “${p.matchText}”` : p.matchText}
                               <button
                                 type="submit"
                                 style="background:none;border:0;color:var(--danger);cursor:pointer;padding:0 0 0 6px;font-size:11px"
@@ -424,6 +424,7 @@ export const ClientsSettingsPage: FC<ClientsSettingsPageProps> = ({
               <option value="word" selected>whole word</option>
               <option value="contains">contains</option>
               <option value="exact">exact</option>
+              <option value="exclude">never this person (exclude)</option>
             </select>
             <button class="btn btn-sm" type="submit">+ Add alias</button>
           </form>

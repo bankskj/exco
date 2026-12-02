@@ -27,6 +27,7 @@ import { applyRuleSplits, firstMatchingRule } from "../lib/billing_rules";
 import type { MatchableLine, SplitPiece } from "../lib/billing_rules";
 import { getMeta, setMeta } from "./db";
 import { reconcileTable, type OrphanEntry } from "./sync_reconcile";
+import { resolvePayee, type PayeeAlias, type PayeeMatchMode } from "../lib/payees";
 
 export class BillingError extends Error {
   constructor(message: string, public status: number = 400) {
@@ -377,19 +378,9 @@ function provisionalCategory(code: string, kind: "revenue" | "cost", cls: string
   return { kind: "cost", group: "Unmapped", treatment: "overhead" };
 }
 
-/** Case-insensitive staff-payee test against supplier, then reference, then description. */
-function payeeHit(matchText: string, matchMode: string, supplier: string | null, reference: string | null, description: string | null): boolean {
-  const t = matchText.trim().toLowerCase();
-  if (!t) return false;
-  // "word" matches whole words only, so the alias "Dom" never hits "domain"
-  // and "Alex" never hits "Alexander Forbes".
-  const wordRe = matchMode === "word" ? new RegExp(`\\b${t.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&")}\\b`, "i") : null;
-  for (const field of [supplier, reference, description]) {
-    if (!field) continue;
-    const v = String(field).toLowerCase();
-    if (wordRe ? wordRe.test(v) : matchMode === "exact" ? v.trim() === t : v.includes(t)) return true;
-  }
-  return false;
+async function loadPayeeAliases(db: D1Database): Promise<PayeeAlias[]> {
+  const rows = ((await db.prepare("SELECT employee_id, match_text, match_mode FROM staff_payees").all()).results ?? []) as any[];
+  return rows.map((p) => ({ employeeId: String(p.employee_id), matchText: String(p.match_text), matchMode: String(p.match_mode) }));
 }
 
 /**
@@ -519,11 +510,9 @@ export async function syncBillingLedgers(env: { DB: D1Database }, accessToken: s
   const resolveClient = (r: XeroBillingRevenueRow): string | null =>
     (r.xeroContactId ? clientByXeroId.get(r.xeroContactId) : undefined) ?? (r.contactName ? clientByName.get(r.contactName.toLowerCase()) : undefined) ?? null;
 
-  const payees = ((await db.prepare("SELECT employee_id, match_text, match_mode FROM staff_payees").all()).results ?? []) as any[];
-  const resolveEmployee = (supplier: string | null, reference: string | null, description: string | null): string | null => {
-    for (const p of payees) if (payeeHit(String(p.match_text), String(p.match_mode), supplier, reference, description)) return String(p.employee_id);
-    return null;
-  };
+  const payees = await loadPayeeAliases(db);
+  const resolveEmployee = (supplier: string | null, reference: string | null, description: string | null): string | null =>
+    resolvePayee(payees, supplier, reference, description);
 
   const closed = await closedPeriodSet(db);
   const closedList = [...closed];
@@ -693,9 +682,13 @@ export async function deleteContactMapping(db: D1Database, id: string, actor: st
   ]);
 }
 
-/** Add a payee alias and re-resolve unmatched open-period cost lines. Returns the lines matched. */
-export type PayeeMatchMode = "exact" | "contains" | "word";
+export type { PayeeMatchMode };
 
+/**
+ * Add a payee alias and re-resolve open-period cost lines: a positive alias
+ * claims unmatched lines; an "exclude" alias releases that person's lines it
+ * hits (they fall to the next matching alias, or to none). Returns lines changed.
+ */
 export async function addStaffPayee(db: D1Database, employeeId: string, matchText: string, matchMode: PayeeMatchMode, actor: string): Promise<number> {
   const id = uuid();
   await db.batch([
@@ -704,10 +697,17 @@ export async function addStaffPayee(db: D1Database, employeeId: string, matchTex
   ]);
   const closedList = [...(await closedPeriodSet(db))];
   const notClosed = closedList.length ? ` AND period NOT IN (${closedList.map(() => "?").join(",")})` : "";
-  const rows = ((await db.prepare(`SELECT id, supplier, reference, description FROM cost_lines WHERE employee_id IS NULL${notClosed}`).bind(...closedList).all()).results ?? []) as any[];
-  const hits = rows.filter((r) => payeeHit(matchText, matchMode, r.supplier ?? null, r.reference ?? null, r.description ?? null));
-  await runBatches(db, hits.map((r) => db.prepare("UPDATE cost_lines SET employee_id = ?, updated_at = datetime('now') WHERE id = ?").bind(employeeId, r.id)));
-  return hits.length;
+  const scope = matchMode === "exclude" ? "employee_id = ?" : "employee_id IS NULL";
+  const rows = ((await db
+    .prepare(`SELECT id, supplier, reference, description, employee_id FROM cost_lines WHERE ${scope}${notClosed}`)
+    .bind(...(matchMode === "exclude" ? [employeeId] : []), ...closedList)
+    .all()).results ?? []) as any[];
+  const aliases = await loadPayeeAliases(db);
+  const changes = rows
+    .map((r) => ({ id: String(r.id), was: r.employee_id ?? null, now: resolvePayee(aliases, r.supplier ?? null, r.reference ?? null, r.description ?? null) }))
+    .filter((r) => r.now !== r.was);
+  await runBatches(db, changes.map((r) => db.prepare("UPDATE cost_lines SET employee_id = ?, updated_at = datetime('now') WHERE id = ?").bind(r.now, r.id)));
+  return changes.length;
 }
 
 export async function deleteStaffPayee(db: D1Database, id: string, actor: string): Promise<void> {
