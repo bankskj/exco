@@ -15,7 +15,7 @@ const Kpi: FC<{ label: string; value: string; sub?: string; tone?: string }> = (
 );
 
 const StageBadge: FC<{ stage: string }> = ({ stage }) => {
-  const cls = stage === "paid" ? "income" : stage === "invoice" ? "recurring" : stage === "po" ? "forecast" : "actual";
+  const cls = stage === "paid" ? "income" : stage === "invoice" ? "recurring" : stage === "po" || stage === "accepted" ? "forecast" : "actual";
   return <span class={`badge ${cls}`}>{STAGE_LABEL[stage as keyof typeof STAGE_LABEL] ?? stage}</span>;
 };
 
@@ -50,6 +50,7 @@ export const CommissionsPage: FC<{
     return { n: ds.length, v: ds.reduce((s, d) => s + valueOf(d), 0) };
   };
   const stQuote = stageStat("quote");
+  const stAccepted = stageStat("accepted");
   const stPo = stageStat("po");
   const stInvoice = stageStat("invoice");
   const stPaid = stageStat("paid");
@@ -88,8 +89,9 @@ export const CommissionsPage: FC<{
 
         {saved ? <div class="callout section-block">✓ Saved.</div> : null}
 
-        <div class="kpis section-block">
+        <div class="kpis section-block" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
           <Kpi label="Potential — quoted" value={formatZAR(stQuote.v)} sub={`${stQuote.n} deal(s) · least certain`} />
+          <Kpi label="Accepted — awaiting PO" value={formatZAR(stAccepted.v)} sub={`${stAccepted.n} deal(s)`} />
           <Kpi label="Committed — PO received" value={formatZAR(stPo.v)} sub={`${stPo.n} deal(s)`} tone="warn" />
           <Kpi label="Billed — invoiced" value={formatZAR(stInvoice.v)} sub={`${stInvoice.n} deal(s) awaiting payment`} />
           <Kpi label="Collected — paid" value={formatZAR(stPaid.v)} sub={`${stPaid.n} deal(s) done`} tone="pos" />

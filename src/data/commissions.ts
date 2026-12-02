@@ -1,8 +1,8 @@
 import { uuid } from "./db";
 
-export const COMM_STAGES = ["quote", "po", "invoice", "paid"] as const;
+export const COMM_STAGES = ["quote", "accepted", "po", "invoice", "paid"] as const;
 export type CommStage = (typeof COMM_STAGES)[number];
-export const STAGE_LABEL: Record<CommStage, string> = { quote: "Quote", po: "PO", invoice: "Invoice", paid: "Paid" };
+export const STAGE_LABEL: Record<CommStage, string> = { quote: "Quote", accepted: "Accepted", po: "PO", invoice: "Invoice", paid: "Paid" };
 
 export const TX_TYPES = ["Quote", "Purchase Order", "Supplier Invoice", "Customer Invoice", "Payment", "Credit", "Other"];
 
