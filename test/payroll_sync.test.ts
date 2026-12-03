@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { lastCapturedPeriod, lastPaidByEmployee, registerDrift, type Employee, type PayrollEntry } from "../src/data/payroll";
 
 const emp = (id: string, over: Partial<Employee> = {}): Employee => ({
-  id, name: id, mentor: null, ctc: 10000, paye_default: 1000, type: "za", status: "active", inactive_date: null, sort_order: 0, ...over,
+  id, name: id, mentor: null, ctc: 10000, paye_default: 1000, type: "za", status: "active", inactive_date: null, variable_pay: 0, sort_order: 0, ...over,
 });
 const pe = (employee_id: string, period: string, gross: number, paye = 0): PayrollEntry => ({ id: `${employee_id}${period}`, employee_id, period, gross, paye });
 
@@ -29,6 +29,7 @@ describe("payroll register sync", () => {
     expect(registerDrift(employees[0], last.get("a"))).toBeNull();
     expect(registerDrift(employees[1], last.get("b"))).toEqual({ gross: true, paye: false });
     expect(registerDrift(emp("a", { paye_default: 800 }), last.get("a"))).toEqual({ gross: false, paye: true });
+    expect(registerDrift(emp("b", { variable_pay: 1 }), last.get("b"))).toBeNull();
     expect(registerDrift(emp("x", { type: "international", paye_default: 0 }), { period: "2026-11", gross: 10000, paye: 0 })).toBeNull();
   });
 });

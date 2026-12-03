@@ -88,6 +88,7 @@ import {
   lastCapturedPeriod,
   lastPaidByEmployee,
   syncFutureEntries,
+  setVariablePay,
   hasPaye,
   EMPLOYEE_TYPES,
 } from "./data/payroll";
@@ -473,6 +474,8 @@ app.post("/app/payroll/employees/save", async (c) => {
       if (status === "inactive" && inactive_date) await pruneEntriesAfter(c.env.DB, e.id, inactive_date.slice(0, 7));
       await syncFutureEntries(c.env.DB, e.id, lastCaptured, { ctc: e.ctc, paye: e.paye_default }, { ctc, paye: hasPaye(type) ? paye_default : 0 });
     }
+    const variable = b[`ev_${e.id}`] != null;
+    if (variable !== !!e.variable_pay) await setVariablePay(c.env.DB, e.id, variable);
   }
   return c.redirect(`/app/payroll/staff?saved=1${["inactive","all"].includes(String(b.show)) ? `&show=${b.show}` : ""}`);
 });

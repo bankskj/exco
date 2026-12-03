@@ -18,6 +18,7 @@ export type Employee = {
   type: EmployeeType;
   status: "active" | "inactive";
   inactive_date: string | null; // set when status flips to inactive
+  variable_pay: number; // 1 = pay varies month to month; no CTC drift flag
   sort_order: number;
 };
 
@@ -31,7 +32,7 @@ export type PayrollEntry = {
 
 export async function listEmployees(db: D1Database): Promise<Employee[]> {
   const { results } = await db
-    .prepare("SELECT id, name, mentor, ctc, paye_default, type, status, inactive_date, sort_order FROM employees ORDER BY sort_order, name")
+    .prepare("SELECT id, name, mentor, ctc, paye_default, type, status, inactive_date, variable_pay, sort_order FROM employees ORDER BY sort_order, name")
     .all<Employee>();
   return results ?? [];
 }
@@ -64,6 +65,10 @@ export async function updateEmployee(
     // International / freelancer never have PAYE — clear any stored monthly tax.
     await db.prepare("UPDATE payroll_entries SET paye=0 WHERE employee_id=?").bind(id).run();
   }
+}
+
+export async function setVariablePay(db: D1Database, id: string, on: boolean): Promise<void> {
+  await db.prepare("UPDATE employees SET variable_pay=?, updated_at=datetime('now') WHERE id=?").bind(on ? 1 : 0, id).run();
 }
 
 /** Remove captured months after an employee's inactive month. */
@@ -169,7 +174,7 @@ const near = (a: number, b: number) => Math.abs(a - b) < 0.005;
  * (ZA only, when PAYE was captured) the default PAYE.
  */
 export function registerDrift(e: Employee, last: LastPaid | undefined): { gross: boolean; paye: boolean } | null {
-  if (!last) return null;
+  if (!last || e.variable_pay) return null;
   const gross = e.ctc == null || !near(e.ctc, last.gross);
   const paye = hasPaye(e.type) && last.paye > 0 && !near(e.paye_default, last.paye);
   return gross || paye ? { gross, paye } : null;

@@ -453,7 +453,7 @@ export const PayrollStaffPage: FC<{
           <strong>⚠ {drifted.length} active {drifted.length === 1 ? "person's" : "people's"} register differs from their last paid month</strong>
           {" "}({drifted.map((e) => e.name).join(", ")}). Tick <strong>Sync</strong> on a row and click
           {" "}<button form="empsync" class="btn btn-sm" type="submit">Use last paid as CTC / PAYE</button>
-          {" "}— or type the right CTC and Save employees. Variable pay (freelancers) can stay as it is.
+          {" "}— or type the right CTC and Save employees. Tick <strong>Variable pay</strong> (then Save employees) for people whose pay changes month to month.
         </div>
       ) : null}
       <div class="segmented section-block">
@@ -545,6 +545,9 @@ const EmployeeManager: FC<{ employees: Employee[]; show?: string; lastPaid: Map<
                     <input form="empsync" type="checkbox" name="sync" value={e.id} style="width:auto;margin:0 4px 0 0" />Sync
                   </label>
                 ) : null}
+                <label class="cellhint" style="display:block;margin:2px 0 0;cursor:pointer" title="Pay varies month to month — don't flag CTC against the last paid month">
+                  <input form="empbulk" type="checkbox" name={`ev_${e.id}`} value="1" checked={!!e.variable_pay} style="width:auto;margin:0 4px 0 0" />Variable pay
+                </label>
               </td>
               <td>
                 <select form="empbulk" name={`es_${e.id}`} style="padding:4px 8px;font-size:12px;width:auto">
