@@ -79,21 +79,22 @@ export function buildPayrollReport(employees: Employee[], entries: PayrollEntry[
   return { periods, matrix, monthly, latest, latestTot, prevTot, headcountPaid, byMentor, byType, totalNett };
 }
 
-type FyCell = { gross: number; paye: number; paid: number; byType: Record<EmployeeType, number>; planned: boolean };
+type FyCell = { gross: number; paye: number; paid: number; byType: Record<EmployeeType, number>; planned: boolean; emp: Record<string, { g: number; t: number }> };
+type FyPerson = { id: string; name: string; type: EmployeeType };
 
 /**
  * One FY by month: captured pay where it exists; months after the last
  * captured month are planned from the register (CTC / default PAYE), the same
  * prefill the capture sheet and client billing use.
  */
-export function buildFyTable(employees: Employee[], report: PayrollReport, fy: number, lastCaptured: string): { months: string[]; cells: FyCell[] } {
+export function buildFyTable(employees: Employee[], report: PayrollReport, fy: number, lastCaptured: string): { months: string[]; cells: FyCell[]; people: FyPerson[] } {
   const months = Array.from({ length: 12 }, (_, i) => {
     const d = new Date(Date.UTC(fy - 1, 2 + i, 1));
     return d.toISOString().slice(0, 7);
   });
   const cells = months.map((p) => {
     const planned = !!lastCaptured && p > lastCaptured;
-    const c: FyCell = { gross: 0, paye: 0, paid: 0, byType: { za: 0, international: 0, freelancer: 0 }, planned };
+    const c: FyCell = { gross: 0, paye: 0, paid: 0, byType: { za: 0, international: 0, freelancer: 0 }, planned, emp: {} };
     for (const e of employees) {
       const got = report.matrix.get(e.id)?.get(p);
       let g = 0;
@@ -113,13 +114,19 @@ export function buildFyTable(employees: Employee[], report: PayrollReport, fy: n
       c.paye += t;
       if (g > 0) c.paid++;
       c.byType[e.type] = (c.byType[e.type] ?? 0) + g;
+      c.emp[e.id] = { g, t };
     }
     return c;
   });
-  return { months, cells };
+  const seen = new Set(cells.flatMap((c) => Object.keys(c.emp)));
+  const people = employees
+    .filter((e) => seen.has(e.id))
+    .map((e) => ({ id: e.id, name: e.name, type: e.type }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return { months, cells, people };
 }
 
-const FyTable: FC<{ fy: number; fyChoices: number[]; months: string[]; cells: FyCell[]; hrefFor?: (fy: number) => string }> = ({ fy, fyChoices, months, cells, hrefFor }) => {
+const FyTable: FC<{ fy: number; fyChoices: number[]; months: string[]; cells: FyCell[]; people?: FyPerson[]; hrefFor?: (fy: number) => string }> = ({ fy, fyChoices, months, cells, people, hrefFor }) => {
   type Col = { kind: "m"; i: number } | { kind: "q"; q: number } | { kind: "fy" };
   const cols: Col[] = [];
   for (let q = 0; q < 4; q++) {
@@ -132,15 +139,18 @@ const FyTable: FC<{ fy: number; fyChoices: number[]; months: string[]; cells: Fy
   const anyPlanned = (c: Col) => idx(c).some((i) => cells[i].planned);
   const head = (c: Col) => (c.kind === "m" ? shortLabel(months[c.i]) : c.kind === "q" ? `Q${c.q + 1}` : fyLabel(fy));
   const strong = (c: Col) => (c.kind === "m" ? "" : "font-weight:700;background:rgba(255,255,255,.03)");
-  const rows: { label: string; f: (x: FyCell) => number; money: boolean; avg?: boolean; sub?: boolean }[] = [
-    { label: "Gross", f: (x) => x.gross, money: true },
-    { label: "PAYE", f: (x) => x.paye, money: true },
-    { label: "Nett", f: (x) => x.gross - x.paye, money: true },
-    { label: "ZA (PAYE) gross", f: (x) => x.byType.za, money: true, sub: true },
-    { label: "International gross", f: (x) => x.byType.international, money: true, sub: true },
-    { label: "Freelancer gross", f: (x) => x.byType.freelancer, money: true, sub: true },
-    { label: "People paid (avg)", f: (x) => x.paid, money: false, avg: true },
+  /** Each expandable row lists people with the per-person value of the same measure. */
+  type Measure = (v: { g: number; t: number }) => number;
+  const rows: { key: string; label: string; f: (x: FyCell) => number; money: boolean; avg?: boolean; sub?: boolean; per?: Measure; who?: (p: FyPerson) => boolean }[] = [
+    { key: "gross", label: "Gross", f: (x) => x.gross, money: true, per: (v) => v.g },
+    { key: "paye", label: "PAYE", f: (x) => x.paye, money: true, per: (v) => v.t },
+    { key: "nett", label: "Nett", f: (x) => x.gross - x.paye, money: true, per: (v) => v.g - v.t },
+    { key: "za", label: "ZA (PAYE) gross", f: (x) => x.byType.za, money: true, sub: true, per: (v) => v.g, who: (p) => p.type === "za" },
+    { key: "intl", label: "International gross", f: (x) => x.byType.international, money: true, sub: true, per: (v) => v.g, who: (p) => p.type === "international" },
+    { key: "free", label: "Freelancer gross", f: (x) => x.byType.freelancer, money: true, sub: true, per: (v) => v.g, who: (p) => p.type === "freelancer" },
+    { key: "paid", label: "People paid (avg)", f: (x) => x.paid, money: false, avg: true },
   ];
+  const tblId = `fyt-${fy}`;
   const cellVal = (r: (typeof rows)[number], c: Col): string => {
     if (!r.money) {
       const n = idx(c).length;
@@ -178,22 +188,54 @@ const FyTable: FC<{ fy: number; fyChoices: number[]; months: string[]; cells: Fy
             </tr>
           </thead>
           <tbody>
-            {rows.map((r) => (
-              <tr class={r.label === "Nett" ? "total" : ""}>
-                <td style={`text-align:left${r.sub ? ";padding-left:18px" : ""}`} class={r.sub ? "muted" : ""}>{r.label}</td>
-                {cols.map((c) => (
-                  <td class={`num${r.sub ? " muted" : ""}`} style={`${strong(c)}${c.kind === "m" && cells[c.i].planned ? ";color:#f6c453;opacity:.85" : ""}`}>
-                    {cellVal(r, c)}
-                  </td>
-                ))}
-              </tr>
-            ))}
+            {rows.map((r) => {
+              const members = r.per && people ? people.filter((p) => (r.who ? r.who(p) : true)) : [];
+              const perOf = (p: FyPerson, c: Col) => idx(c).reduce((t, i) => t + (cells[i].emp[p.id] ? r.per!(cells[i].emp[p.id]) : 0), 0);
+              const shown = members.filter((p) => perOf(p, { kind: "fy" }) !== 0);
+              return (
+                <>
+                  <tr class={r.label === "Nett" ? "total" : ""}>
+                    <td style={`text-align:left${r.sub ? ";padding-left:18px" : ""}`} class={r.sub ? "muted" : ""}>
+                      {shown.length ? (
+                        <a href="#" data-fyt={`${tblId}-${r.key}`} style="font-weight:600;text-decoration:none" title="Show per person">
+                          {r.label} <span class="muted fyt-arrow" style="font-size:10px">▼</span>
+                        </a>
+                      ) : (
+                        r.label
+                      )}
+                    </td>
+                    {cols.map((c) => (
+                      <td class={`num${r.sub ? " muted" : ""}`} style={`${strong(c)}${c.kind === "m" && cells[c.i].planned ? ";color:#f6c453;opacity:.85" : ""}`}>
+                        {cellVal(r, c)}
+                      </td>
+                    ))}
+                  </tr>
+                  {shown.map((p) => (
+                    <tr data-fyt-row={`${tblId}-${r.key}`} style="display:none;opacity:.85">
+                      <td style={`text-align:left;padding-left:${r.sub ? 34 : 24}px`} class="muted">{p.name}</td>
+                      {cols.map((c) => {
+                        const v = perOf(p, c);
+                        return (
+                          <td class="num muted" style={`${strong(c)}${c.kind === "m" && cells[c.i].planned ? ";color:#f6c453;opacity:.85" : ""}`}>
+                            {v === 0 ? "—" : formatZAR(v)}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </>
+              );
+            })}
           </tbody>
         </table>
       </div>
+      <script dangerouslySetInnerHTML={{ __html: FYT_SCRIPT }} />
     </div>
   );
 };
+
+/** Row toggles for the year breakdown (idempotent if several tables load it). */
+const FYT_SCRIPT = `(function(){if(window.__fyt)return;window.__fyt=1;document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a[data-fyt]");if(!a)return;e.preventDefault();var k=a.getAttribute("data-fyt");var rows=document.querySelectorAll('tr[data-fyt-row="'+k+'"]');var open=rows.length&&rows[0].style.display==="none";rows.forEach(function(r){r.style.display=open?"":"none"});var ar=a.querySelector(".fyt-arrow");if(ar)ar.textContent=open?"\u25B2":"\u25BC";});})();`;
 
 /** Self-contained year breakdown for pages outside the payroll section. */
 export const PayrollYearBreakdown: FC<{ employees: Employee[]; entries: PayrollEntry[]; fy: number | null; hrefFor: (fy: number) => string }> = ({ employees, entries, fy, hrefFor }) => {
@@ -202,7 +244,7 @@ export const PayrollYearBreakdown: FC<{ employees: Employee[]; entries: PayrollE
   const year = fy ?? fiscalYearOf(lastCaptured || new Date().toISOString().slice(0, 7));
   const t = buildFyTable(employees, report, year, lastCaptured);
   const choices = [...new Set([...fyOptions(report), year])].sort((a, b) => a - b);
-  return <FyTable fy={year} fyChoices={choices} months={t.months} cells={t.cells} hrefFor={hrefFor} />;
+  return <FyTable fy={year} fyChoices={choices} months={t.months} cells={t.cells} people={t.people} hrefFor={hrefFor} />;
 };
 
 const Kpi: FC<{ label: string; value: string; sub?: string; tone?: string }> = ({ label, value, sub, tone }) => (
@@ -232,7 +274,7 @@ export const PayrollReportPage: FC<{
   report: PayrollReport;
   fy: number;
   fyChoices: number[];
-  fyTable: { months: string[]; cells: FyCell[] };
+  fyTable: { months: string[]; cells: FyCell[]; people: FyPerson[] };
   lastCaptured: string;
 }> = ({ employees, report, fy, fyChoices, fyTable, lastCaptured }) => {
   // The trend stops at the last captured month — a lone pre-captured entry
@@ -279,7 +321,7 @@ export const PayrollReportPage: FC<{
           <Kpi label="Active headcount" value={String(active)} sub={`${report.headcountPaid} paid in ${report.latest ? label(report.latest) : "—"}`} />
         </div>
 
-        <FyTable fy={fy} fyChoices={fyChoices} months={fyTable.months} cells={fyTable.cells} />
+        <FyTable fy={fy} fyChoices={fyChoices} months={fyTable.months} cells={fyTable.cells} people={fyTable.people} />
 
         <div class="section-block card">
           <h3>By employee type — {report.latest ? label(report.latest) : "—"}</h3>
@@ -558,7 +600,7 @@ export const PayrollCapturePage: FC<{
           ) : null}
         </form>
 
-        <FyTable fy={tableFy} fyChoices={fyOptions(report)} months={fyTable.months} cells={fyTable.cells}
+        <FyTable fy={tableFy} fyChoices={fyOptions(report)} months={fyTable.months} cells={fyTable.cells} people={fyTable.people}
           hrefFor={(y) => qs({ from: `${y - 1}-03`, months: 12 })} />
       </div>
     </Layout>
@@ -612,7 +654,7 @@ export const PayrollStaffPage: FC<{
         <a href="/app/payroll/staff?show=all" class={show === "all" ? "seg active" : "seg"}>All ({employees.length})</a>
       </div>
       <EmployeeManager employees={visible} show={show} lastPaid={lastPaid} />
-      <FyTable fy={fy} fyChoices={fyChoices} months={fyTable.months} cells={fyTable.cells}
+      <FyTable fy={fy} fyChoices={fyChoices} months={fyTable.months} cells={fyTable.cells} people={fyTable.people}
         hrefFor={(y) => `/app/payroll/staff?fy=${y}${show !== "active" ? `&show=${show}` : ""}`} />
     </div>
   </Layout>
