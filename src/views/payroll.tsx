@@ -163,8 +163,14 @@ const FyTable: FC<{ fy: number; fyChoices: number[]; months: string[]; cells: Fy
     <div class="section-block card">
       <div class="row spread">
         <h3 style="margin:0">Year breakdown — {fyLabel(fy)} <span class="muted" style="font-weight:400;font-size:12px">{fyRangeLabel(fy)}</span></h3>
+        <div class="row" style="gap:10px;align-items:center">
+        <div class="segmented" data-fyt-views={tblId}>
+          <a href="#" data-fyt-view="m" class="seg active">Monthly</a>
+          <a href="#" data-fyt-view="q" class="seg">Quarterly</a>
+        </div>
         <div class="segmented">
           {fyChoices.map((y) => <a href={hrefFor ? hrefFor(y) : `?fy=${y}`} class={y === fy ? "seg active" : "seg"}>{fyLabel(y)}</a>)}
+        </div>
         </div>
       </div>
       <p class="muted" style="font-size:12px;margin:6px 0 10px">
@@ -172,12 +178,12 @@ const FyTable: FC<{ fy: number; fyChoices: number[]; months: string[]; cells: Fy
         use each person's Staff setup CTC and default PAYE; quarter and FY totals include them.
       </p>
       <div class="tablewrap">
-        <table class="grid fyt">
+        <table class="grid fyt" id={tblId} data-view="m">
           <thead>
             <tr>
               <th style="text-align:left"></th>
               {cols.map((c) => (
-                <th style={`${strong(c)}${c.kind === "m" && cells[c.i].planned ? ";color:#f6c453" : ""}`} title={c.kind === "m" && cells[c.i].planned ? "Planned from Staff setup" : undefined}>
+                <th data-col={c.kind} style={`${strong(c)}${c.kind === "m" && cells[c.i].planned ? ";color:#f6c453" : ""}`} title={c.kind === "m" && cells[c.i].planned ? "Planned from Staff setup" : undefined}>
                   {head(c)}{c.kind !== "m" && anyPlanned(c) ? <span style="color:#f6c453"> *</span> : null}
                 </th>
               ))}
@@ -201,7 +207,7 @@ const FyTable: FC<{ fy: number; fyChoices: number[]; months: string[]; cells: Fy
                       )}
                     </td>
                     {cols.map((c) => (
-                      <td class={`num${r.sub ? " muted" : ""}`} style={`${strong(c)}${c.kind === "m" && cells[c.i].planned ? ";color:#f6c453;opacity:.85" : ""}`}>
+                      <td data-col={c.kind} class={`num${r.sub ? " muted" : ""}`} style={`${strong(c)}${c.kind === "m" && cells[c.i].planned ? ";color:#f6c453;opacity:.85" : ""}`}>
                         {cellVal(r, c)}
                       </td>
                     ))}
@@ -212,7 +218,7 @@ const FyTable: FC<{ fy: number; fyChoices: number[]; months: string[]; cells: Fy
                       {cols.map((c) => {
                         const v = perOf(p, c);
                         return (
-                          <td class="num muted" style={`${strong(c)}${c.kind === "m" && cells[c.i].planned ? ";color:#f6c453;opacity:.85" : ""}`}>
+                          <td data-col={c.kind} class="num muted" style={`${strong(c)}${c.kind === "m" && cells[c.i].planned ? ";color:#f6c453;opacity:.85" : ""}`}>
                             {v === 0 ? "—" : formatZAR(v)}
                           </td>
                         );
@@ -225,14 +231,14 @@ const FyTable: FC<{ fy: number; fyChoices: number[]; months: string[]; cells: Fy
           </tbody>
         </table>
       </div>
-      <style dangerouslySetInnerHTML={{ __html: "table.grid.fyt th, table.grid.fyt td { overflow: visible; text-overflow: clip; white-space: nowrap; padding-left: 10px; padding-right: 10px; } table.grid.fyt td:first-child, table.grid.fyt th:first-child { min-width: 170px; }" }} />
+      <style dangerouslySetInnerHTML={{ __html: "table.grid.fyt th, table.grid.fyt td { overflow: visible; text-overflow: clip; white-space: nowrap; padding-left: 10px; padding-right: 10px; } table.grid.fyt td:first-child, table.grid.fyt th:first-child { min-width: 170px; } table.grid.fyt[data-view=m] [data-col=q], table.grid.fyt[data-view=q] [data-col=m] { display: none; }" }} />
       <script dangerouslySetInnerHTML={{ __html: FYT_SCRIPT }} />
     </div>
   );
 };
 
 /** Row toggles for the year breakdown (idempotent if several tables load it). */
-const FYT_SCRIPT = `(function(){if(window.__fyt)return;window.__fyt=1;document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a[data-fyt]");if(!a)return;e.preventDefault();var k=a.getAttribute("data-fyt");var rows=document.querySelectorAll('tr[data-fyt-row="'+k+'"]');var open=rows.length&&rows[0].style.display==="none";rows.forEach(function(r){r.style.display=open?"":"none"});var ar=a.querySelector(".fyt-arrow");if(ar)ar.textContent=open?"\u25B2":"\u25BC";});})();`;
+const FYT_SCRIPT = `(function(){if(window.__fyt)return;window.__fyt=1;document.addEventListener("click",function(e){var v=e.target.closest&&e.target.closest("a[data-fyt-view]");if(v){e.preventDefault();var g=v.parentElement;var t=document.getElementById(g.getAttribute("data-fyt-views"));if(t)t.setAttribute("data-view",v.getAttribute("data-fyt-view"));g.querySelectorAll("a").forEach(function(x){x.classList.toggle("active",x===v)});try{localStorage.setItem("fytView",v.getAttribute("data-fyt-view"))}catch(_){}return;}var a=e.target.closest&&e.target.closest("a[data-fyt]");if(!a)return;e.preventDefault();var k=a.getAttribute("data-fyt");var rows=document.querySelectorAll('tr[data-fyt-row="'+k+'"]');var open=rows.length&&rows[0].style.display==="none";rows.forEach(function(r){r.style.display=open?"":"none"});var ar=a.querySelector(".fyt-arrow");if(ar)ar.textContent=open?"\u25B2":"\u25BC";});;var sv=null;try{sv=localStorage.getItem("fytView")}catch(_){}function apply(){if(sv!=="q")return;document.querySelectorAll("[data-fyt-views]").forEach(function(g){var t=document.getElementById(g.getAttribute("data-fyt-views"));if(t)t.setAttribute("data-view","q");g.querySelectorAll("a").forEach(function(x){x.classList.toggle("active",x.getAttribute("data-fyt-view")==="q")})})}if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",apply);else apply();})();`;
 
 /** Self-contained year breakdown for pages outside the payroll section. */
 export const PayrollYearBreakdown: FC<{ employees: Employee[]; entries: PayrollEntry[]; fy: number | null; hrefFor: (fy: number) => string }> = ({ employees, entries, fy, hrefFor }) => {
