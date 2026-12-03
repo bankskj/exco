@@ -3429,6 +3429,26 @@ app.post("/app/costs/chargebacks/delete", async (c) => {
   return c.redirect(`/app/costs/chargebacks?fy=${cbFy(String(b.fy))}&saved=1`);
 });
 
+app.get("/app/costs/rules.csv", async (c) => {
+  const db = c.env.DB;
+  const [rules, targets, employees] = await Promise.all([listRules(db), billingTargetOptions(db), listEmployees(db)]);
+  const staffName = new Map(employees.map((e: { id: string; name: string }) => [e.id, e.name]));
+  const targetLabel = new Map(targets.map((t) => [t.id, t.label]));
+  const labelOf = (projectId: string | null, employeeId?: string | null) =>
+    employeeId ? `Staff: ${staffName.get(employeeId) ?? "?"}` : projectId === null ? "Shared Overhead" : targetLabel.get(projectId) ?? "project";
+  const lines = ["Priority,Rule,Supplier contains,Description contains,Account,Mode,Splits,Effective from,Effective to,Active"];
+  for (const r of rules) {
+    const splits = r.splits
+      .map((s) => `${labelOf(s.projectId, s.employeeId)}: ${s.isRemainder ? "remainder" : s.pct != null ? `${s.pct}%` : s.fixedC != null ? (s.fixedC / 100).toFixed(2) : "-"}`)
+      .join("; ");
+    lines.push(
+      [r.priority, csv(r.name), csv(r.supplierMatch ?? ""), csv(r.descriptionMatch ?? ""), csv(r.glCode ?? ""), r.mode, csv(splits),
+        r.effectiveFrom ? formatDMY(r.effectiveFrom) : "", r.effectiveTo ? formatDMY(r.effectiveTo) : "", r.active ? "yes" : "no"].join(","),
+    );
+  }
+  return csvResponse(c, "cost-rules.csv", lines.join("\n"));
+});
+
 app.get("/app/costs/rules", async (c) => {
   const db = c.env.DB;
   const [rules, targets, employees] = await Promise.all([listRules(db), billingTargetOptions(db), listEmployees(db)]);
@@ -3507,7 +3527,10 @@ app.get("/app/costs/rules", async (c) => {
       pieces: p.pieces.map((piece) => ({ label: piece.targetKind === "overhead" ? "Shared Overhead" : piece.targetKind === "staff" && !piece.employeeId ? "Across staff by payroll PAYE" : labelOf(piece.projectId, piece.employeeId), amountC: piece.amountC })),
     }));
   }
-  return c.html(<CostRulesPage rules={listRows} editing={editing} projects={selectTargets} preview={preview} error={c.req.query("err") ?? null} />);
+  const perQ = Number(c.req.query("per"));
+  const per = [25, 50, 100, 0].includes(perQ) && c.req.query("per") != null ? perQ : 25;
+  const page = Math.max(1, Math.trunc(Number(c.req.query("page")) || 1));
+  return c.html(<CostRulesPage rules={listRows} editing={editing} projects={selectTargets} preview={preview} error={c.req.query("err") ?? null} page={page} per={per} />);
 });
 
 app.post("/app/costs/rule", async (c) => {

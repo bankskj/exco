@@ -347,6 +347,9 @@ export type CostRulesPageProps = {
   /** Matching lines over the last 3 months and how each would split. */
   preview: CostRulePreviewRow[] | null;
   error: string | null;
+  /** Pagination: 1-based page, rows per page (0 = all). */
+  page?: number;
+  per?: number;
 };
 
 const splitSummary = (s: CostRuleSplitSummary): string =>
@@ -357,7 +360,25 @@ const splitSummary = (s: CostRuleSplitSummary): string =>
  * match → percent or fixed splits), with an inline editor and a dry-run
  * preview over the last three months.
  */
-export const CostRulesPage: FC<CostRulesPageProps> = ({ rules, editing, projects, preview, error }) => (
+export const CostRulesPage: FC<CostRulesPageProps> = ({ rules: allRules, editing, projects, preview, error, page = 1, per = 25 }) => {
+  const pageCount = per > 0 ? Math.max(1, Math.ceil(allRules.length / per)) : 1;
+  const p = Math.min(Math.max(1, page), pageCount);
+  const rules = per > 0 ? allRules.slice((p - 1) * per, p * per) : allRules;
+  const href = (pg: number, pp = per) => `/app/costs/rules?page=${pg}&per=${pp}`;
+  const Pager = () => (
+    <div class="pager">
+      <span class="muted">Rows</span>
+      <div class="segmented">
+        {[25, 50, 100, 0].map((n) => <a href={href(1, n)} class={n === per ? "seg active" : "seg"}>{n === 0 ? "All" : n}</a>)}
+      </div>
+      {p > 1 ? <a class="btn btn-sm" href={href(p - 1)}>← Prev</a> : null}
+      <span class="muted">
+        Page {p} of {pageCount} · {allRules.length} rule{allRules.length === 1 ? "" : "s"}
+      </span>
+      {p < pageCount ? <a class="btn btn-sm" href={href(p + 1)}>Next →</a> : null}
+    </div>
+  );
+  return (
   <Layout title="Cost rules" authed section="clients" wide>
     <div class="container" style="max-width:1320px">
       <div class="row spread">
@@ -370,6 +391,7 @@ export const CostRulesPage: FC<CostRulesPageProps> = ({ rules, editing, projects
         </div>
         <div class="row" style="gap:8px;margin-top:16px">
           <a class="btn btn-sm" href="/app/costs">← Cost inbox</a>
+          <a class="btn btn-sm" href="/app/costs/rules.csv">⬇ Export CSV</a>
           <a class="btn btn-sm btn-primary" href="/app/costs/rules?edit=new">+ New rule</a>
         </div>
       </div>
@@ -445,6 +467,7 @@ export const CostRulesPage: FC<CostRulesPageProps> = ({ rules, editing, projects
           </tbody>
         </table>
       </div>
+      {allRules.length > 25 || per !== 25 ? <Pager /> : null}
 
       {editing ? (
         <div class="card section-block">
@@ -592,7 +615,8 @@ export const CostRulesPage: FC<CostRulesPageProps> = ({ rules, editing, projects
       ) : null}
     </div>
   </Layout>
-);
+  );
+};
 
 // ---------------------------------------------------------------------------
 // Director spend — Xero "Director" tracking category report
