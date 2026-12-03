@@ -3295,7 +3295,7 @@ const cbFy = (v: string | undefined): number => {
   return Number.isInteger(n) && n > 2000 && n < 2100 ? n : fiscalYearOf(new Date().toISOString().slice(0, 7));
 };
 // Personal payees on business accounts (shared with real suppliers), hidden by name.
-const CB_HIDDEN_SUPPLIERS = ["deon (mechanic)", "karen help"];
+const CB_HIDDEN_SUPPLIERS = ["deon (mechanic)", "karen help", "mia gas supplies", "tone (staff reimbursement)"];
 const randsToCents = (raw: string): number => Math.round(parseMoney(raw) * 100);
 
 app.get("/app/costs/chargebacks", async (c) => {
