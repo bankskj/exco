@@ -3294,6 +3294,8 @@ const cbFy = (v: string | undefined): number => {
   const n = Number(v);
   return Number.isInteger(n) && n > 2000 && n < 2100 ? n : fiscalYearOf(new Date().toISOString().slice(0, 7));
 };
+// Personal payees on business accounts (shared with real suppliers), hidden by name.
+const CB_HIDDEN_SUPPLIERS = ["deon (mechanic)", "karen help"];
 const randsToCents = (raw: string): number => Math.round(parseMoney(raw) * 100);
 
 app.get("/app/costs/chargebacks", async (c) => {
@@ -3311,8 +3313,9 @@ app.get("/app/costs/chargebacks", async (c) => {
        GROUP BY supplier
        HAVING SUM(CASE WHEN employee_id IS NOT NULL OR gl_code IN ('310','312','316','413','428','435','433','434')
                          OR gl_code IN (SELECT code FROM gl_categories WHERE treatment = 'people') THEN 1 ELSE 0 END) = 0
+         AND LOWER(TRIM(supplier)) NOT IN (${CB_HIDDEN_SUPPLIERS.map(() => "?").join(",")})
        ORDER BY LOWER(supplier) LIMIT 600`,
-    ).all<any>(),
+    ).bind(...CB_HIDDEN_SUPPLIERS).all<any>(),
   ]);
   const supplierCost: Record<string, Record<string, number>> = {};
   const names = [...new Set(rows.map((r) => r.supplier.trim().toLowerCase()))];
