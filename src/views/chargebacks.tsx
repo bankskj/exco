@@ -18,12 +18,14 @@ export type ChargebacksPageProps = {
   supplierCost: Record<string, Record<string, number>>;
   saved: boolean;
   error: string | null;
+  /** Charge-back id -> an active cost rule also sending this supplier to a client. */
+  ruleClash?: Record<string, { rule: string; sameClient: boolean }>;
 };
 
 const inRange = (cb: ChargebackRow, p: string) => cb.startPeriod <= p && (cb.endPeriod == null || p <= cb.endPeriod);
 export const amountFor = (cb: ChargebackRow, p: string): number => (!cb.active || !inRange(cb, p) ? 0 : cb.overrides[p] ?? cb.defaultC);
 
-export const ChargebacksPage: FC<ChargebacksPageProps> = ({ rows, targets, suppliers, months, fy, fyChoices, supplierCost, saved, error }) => {
+export const ChargebacksPage: FC<ChargebacksPageProps> = ({ rows, targets, suppliers, months, fy, fyChoices, supplierCost, saved, error, ruleClash = {} }) => {
   const label = new Map(targets.map((t) => [t.id, t.label]));
   const monthTotal = (p: string) => rows.reduce((s, cb) => s + amountFor(cb, p), 0);
   const fyTotal = months.reduce((s, p) => s + monthTotal(p), 0);
@@ -120,6 +122,14 @@ export const ChargebacksPage: FC<ChargebacksPageProps> = ({ rows, targets, suppl
                           <td style="text-align:left">
                             <strong>{cb.supplier}</strong>
                             <div class="cellhint">→ {label.get(cb.projectId) ?? "(project removed)"}{cb.note ? ` · ${cb.note}` : ""}</div>
+                            {ruleClash[cb.id] ? (
+                              <div class="cellhint" style="color:#f6c453">
+                                ⚠ <a href={`/app/costs/rules?q=${encodeURIComponent(cb.supplier)}`} style="color:#f6c453">{ruleClash[cb.id].rule}</a>{" "}
+                                {ruleClash[cb.id].sameClient
+                                  ? "also sends a share to this client — counted twice"
+                                  : "sends this supplier to clients, not the pool"}
+                              </div>
+                            ) : null}
                             <label class="cellhint" style="display:inline-flex;gap:4px;margin:2px 0 0;cursor:pointer">
                               <input form="cbsave" type="checkbox" name={`act_${cb.id}`} value="1" checked={cb.active} style="width:auto;margin:0" />active
                             </label>

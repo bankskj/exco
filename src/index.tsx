@@ -3372,8 +3372,26 @@ app.get("/app/costs/chargebacks", async (c) => {
   }
   const curFy = fiscalYearOf(new Date().toISOString().slice(0, 7));
   const fyChoices = [...new Set([curFy - 1, curFy, curFy + 1, fy])].sort((a, b) => a - b);
+  // A charge-back only makes sense when the supplier's cost sits in the pool.
+  // Flag charge-backs whose supplier also has an active rule sending a share
+  // straight to the same client (double count) or to any client.
+  const ruleRows = ((await db
+    .prepare(
+      `SELECT r.name, r.supplier_match, s.project_id FROM cost_rules r JOIN cost_rule_splits s ON s.rule_id = r.id
+       WHERE r.active = 1 AND r.supplier_match IS NOT NULL AND s.target_kind = 'project'`,
+    )
+    .all<any>()).results ?? []);
+  const ruleClash: Record<string, { rule: string; sameClient: boolean }> = {};
+  for (const cb of rows) {
+    const sup = cb.supplier.trim().toLowerCase();
+    for (const r of ruleRows) {
+      if (!sup.includes(String(r.supplier_match).trim().toLowerCase())) continue;
+      const same = r.project_id === cb.projectId;
+      if (!ruleClash[cb.id] || same) ruleClash[cb.id] = { rule: String(r.name), sameClient: same };
+    }
+  }
   return c.html(
-    <ChargebacksPage rows={rows} targets={targets} suppliers={(supRows.results ?? []).map((r: any) => String(r.supplier))} months={months} fy={fy} fyChoices={fyChoices}
+    <ChargebacksPage ruleClash={ruleClash} rows={rows} targets={targets} suppliers={(supRows.results ?? []).map((r: any) => String(r.supplier))} months={months} fy={fy} fyChoices={fyChoices}
       supplierCost={supplierCost} saved={c.req.query("saved") === "1"} error={c.req.query("err") ?? null} />,
   );
 });
@@ -3530,7 +3548,7 @@ app.get("/app/costs/rules", async (c) => {
   const perQ = Number(c.req.query("per"));
   const per = [25, 50, 100, 0].includes(perQ) && c.req.query("per") != null ? perQ : 25;
   const page = Math.max(1, Math.trunc(Number(c.req.query("page")) || 1));
-  return c.html(<CostRulesPage rules={listRows} editing={editing} projects={selectTargets} preview={preview} error={c.req.query("err") ?? null} page={page} per={per} />);
+  return c.html(<CostRulesPage rules={listRows} editing={editing} projects={selectTargets} preview={preview} error={c.req.query("err") ?? null} page={page} per={per} q={c.req.query("q") ?? ""} />);
 });
 
 app.post("/app/costs/rule", async (c) => {

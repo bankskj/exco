@@ -350,6 +350,8 @@ export type CostRulesPageProps = {
   /** Pagination: 1-based page, rows per page (0 = all). */
   page?: number;
   per?: number;
+  /** Search text: matches name, supplier/description/account and split targets. */
+  q?: string;
 };
 
 const splitSummary = (s: CostRuleSplitSummary): string =>
@@ -360,11 +362,18 @@ const splitSummary = (s: CostRuleSplitSummary): string =>
  * match → percent or fixed splits), with an inline editor and a dry-run
  * preview over the last three months.
  */
-export const CostRulesPage: FC<CostRulesPageProps> = ({ rules: allRules, editing, projects, preview, error, page = 1, per = 25 }) => {
+export const CostRulesPage: FC<CostRulesPageProps> = ({ rules: ruleList, editing, projects, preview, error, page = 1, per = 25, q = "" }) => {
+  const needle = q.trim().toLowerCase();
+  const allRules = needle
+    ? ruleList.filter((r) =>
+        [r.name, r.supplierMatch, r.descriptionMatch, r.glCode, r.mode, ...r.splits.map((s) => s.label)]
+          .some((v) => v != null && String(v).toLowerCase().includes(needle)),
+      )
+    : ruleList;
   const pageCount = per > 0 ? Math.max(1, Math.ceil(allRules.length / per)) : 1;
   const p = Math.min(Math.max(1, page), pageCount);
   const rules = per > 0 ? allRules.slice((p - 1) * per, p * per) : allRules;
-  const href = (pg: number, pp = per) => `/app/costs/rules?page=${pg}&per=${pp}`;
+  const href = (pg: number, pp = per) => `/app/costs/rules?page=${pg}&per=${pp}${needle ? `&q=${encodeURIComponent(q.trim())}` : ""}`;
   const Pager = () => (
     <div class="pager">
       <span class="muted">Rows</span>
@@ -373,7 +382,7 @@ export const CostRulesPage: FC<CostRulesPageProps> = ({ rules: allRules, editing
       </div>
       {p > 1 ? <a class="btn btn-sm" href={href(p - 1)}>← Prev</a> : null}
       <span class="muted">
-        Page {p} of {pageCount} · {allRules.length} rule{allRules.length === 1 ? "" : "s"}
+        Page {p} of {pageCount} · {allRules.length} rule{allRules.length === 1 ? "" : "s"}{needle ? ` matching “${q.trim()}”` : ""}
       </span>
       {p < pageCount ? <a class="btn btn-sm" href={href(p + 1)}>Next →</a> : null}
     </div>
@@ -402,6 +411,14 @@ export const CostRulesPage: FC<CostRulesPageProps> = ({ rules: allRules, editing
         </div>
       ) : null}
 
+      <form method="get" action="/app/costs/rules" class="row section-block" style="gap:8px;align-items:center">
+        <input type="search" name="q" value={q} placeholder="Search rules — name, supplier, account, client…" style="max-width:380px" />
+        <input type="hidden" name="per" value={String(per)} />
+        <button class="btn btn-sm" type="submit">Search</button>
+        {needle ? <a class="btn btn-sm" href={`/app/costs/rules?per=${per}`}>Clear</a> : null}
+        {needle ? <span class="muted" style="font-size:12px">{allRules.length} of {ruleList.length} rules</span> : null}
+      </form>
+
       <div class="section-block tablewrap">
         <table class="grid">
           <thead>
@@ -417,7 +434,10 @@ export const CostRulesPage: FC<CostRulesPageProps> = ({ rules: allRules, editing
             </tr>
           </thead>
           <tbody>
-            {rules.length === 0 ? (
+            {rules.length === 0 && needle ? (
+              <tr><td colspan={8} style="text-align:left" class="muted">No rules match “{q.trim()}”.</td></tr>
+            ) : null}
+            {rules.length === 0 && !needle ? (
               <tr><td colspan={8} style="text-align:left" class="muted">No rules yet — assign a line in the inbox with “Save as rule”, or create one here.</td></tr>
             ) : null}
             {rules.map((r) => (
@@ -467,7 +487,7 @@ export const CostRulesPage: FC<CostRulesPageProps> = ({ rules: allRules, editing
           </tbody>
         </table>
       </div>
-      {allRules.length > 25 || per !== 25 ? <Pager /> : null}
+      {allRules.length > 25 || per !== 25 || needle ? <Pager /> : null}
 
       {editing ? (
         <div class="card section-block">
