@@ -1187,22 +1187,12 @@ export const ProjectViewPage: FC<ProjectViewPageProps> = ({ client, project, mon
                   )
                 : null}
               {row("Direct", (a) => a.directC, false, false, "direct")}
-              {isExp("direct") ? (
+              {isExp("direct") || isExp("suppliers") ? (
                 <>
-                  {full ? heading("Direct by report group") : null}
+                  {heading("Direct by report group")}
                   {directGroups.map((g) => sub(g, perMonth.map((m) => (m ? m.directByGroup.find((x) => x.group === g)?.amountC ?? 0 : null))))}
-                  {full ? null : (
-                    <tr><td style="text-align:left;padding-left:26px" colspan={cols.length + 1}><a href={`?expand=suppliers&${tq}`} style="font-size:12px">by supplier →</a></td></tr>
-                  )}
-                </>
-              ) : null}
-              {isExp("suppliers") ? (
-                <>
-                  {full ? heading("Direct by supplier") : null}
+                  {suppliers.length ? heading("Direct by supplier — same total, split by who was paid") : null}
                   {suppliers.map((sp) => sub(sp, perMonth.map((m) => (m ? m.directBySupplier.find((x) => x.supplier === sp)?.amountC ?? 0 : null))))}
-                  {full ? null : (
-                    <tr><td style="text-align:left;padding-left:26px" colspan={cols.length + 1}><a href={`?expand=direct&${tq}`} style="font-size:12px">← by report group</a></td></tr>
-                  )}
                 </>
               ) : null}
               {row("Balance", (a) => a.contributionC, true, true)}
