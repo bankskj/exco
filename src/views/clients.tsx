@@ -834,7 +834,7 @@ export const ClientTrackerPage: FC<ClientTrackerPageProps> = ({
     get: (a: TrackerAggregate) => number | null,
     opts?: { expandKey?: string; negRed?: boolean; strong?: boolean },
   ) => {
-    const isOpen = opts?.expandKey != null && expand === opts.expandKey;
+    const isOpen = opts?.expandKey != null && (expand === opts.expandKey || (opts.expandKey === "direct" && expand === "suppliers"));
     return (
       <tr>
         <td style={`text-align:left${opts?.strong ? ";font-weight:700" : ""}`}>
@@ -962,37 +962,17 @@ export const ClientTrackerPage: FC<ClientTrackerPageProps> = ({
                   )
                 : null}
               {numRow("Direct", (a) => a.directC, { expandKey: "direct" })}
-              {isExp("direct") ? (
+              {isExp("direct") || isExp("suppliers") ? (
                 <>
-                  {full ? (
-                    <tr><td style="text-align:left;padding-left:26px;font-size:11px" class="muted" colspan={cols.length + 1}>Direct by report group</td></tr>
-                  ) : null}
+                  <tr><td style="text-align:left;padding-left:26px;font-size:11px" class="muted" colspan={cols.length + 1}>Direct by report group</td></tr>
                   {directGroups.map((g) =>
                     subRow(g, perMonth.map((m) => (m ? m.directByGroup.find((x) => x.group === g)?.amountC ?? 0 : null))),
                   )}
-                  {full ? null : (
-                    <tr>
-                      <td style="text-align:left;padding-left:26px" colspan={cols.length + 1}>
-                        <a href={`?expand=suppliers&oh=${showOverhead ? 1 : 0}&cy=${showCarry ? 1 : 0}`} style="font-size:12px">by supplier →</a>
-                      </td>
-                    </tr>
-                  )}
-                </>
-              ) : null}
-              {isExp("suppliers") ? (
-                <>
-                  {full ? (
-                    <tr><td style="text-align:left;padding-left:26px;font-size:11px" class="muted" colspan={cols.length + 1}>Direct by supplier</td></tr>
+                  {suppliers.length ? (
+                    <tr><td style="text-align:left;padding-left:26px;font-size:11px" class="muted" colspan={cols.length + 1}>Direct by supplier — same total, split by who was paid</td></tr>
                   ) : null}
                   {suppliers.map((sup) =>
                     subRow(sup, perMonth.map((m) => (m ? m.directBySupplier.find((x) => x.supplier === sup)?.amountC ?? 0 : null))),
-                  )}
-                  {full ? null : (
-                    <tr>
-                      <td style="text-align:left;padding-left:26px" colspan={cols.length + 1}>
-                        <a href={`?expand=direct&oh=${showOverhead ? 1 : 0}&cy=${showCarry ? 1 : 0}`} style="font-size:12px">← by report group</a>
-                      </td>
-                    </tr>
                   )}
                 </>
               ) : null}
