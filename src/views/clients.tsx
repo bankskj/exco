@@ -68,6 +68,8 @@ export type ClientsSummaryPageProps = {
   showCarry: boolean;
   /** Client ids whose breakdown rows are open (?open=a,b), or "all". */
   open?: string[] | "all";
+  /** ?print=1 — open the print dialog on load (the PDF export). */
+  autoPrint?: boolean;
 };
 
 const budgetVariance = (c: { netC: number; budgetRevenueC: number | null; budgetCostC: number | null }): number | null =>
@@ -90,6 +92,7 @@ export const ClientsSummaryPage: FC<ClientsSummaryPageProps> = ({
   showOverhead,
   showCarry,
   open,
+  autoPrint,
 }) => {
   const togQS = `oh=${showOverhead ? 1 : 0}&cy=${showCarry ? 1 : 0}`;
   const base = `/app/clients?p=${periodKey}&${togQS}`;
@@ -159,8 +162,26 @@ export const ClientsSummaryPage: FC<ClientsSummaryPageProps> = ({
             <AsAt lastSync={lastSyncLabel} />
           </div>
           <div class="row" style="gap:8px;margin-top:16px">
-            <ExportPdfButton />
-            <a class="btn btn-sm" href={`/app/clients/export.csv?view=summary&p=${periodKey}`}>⤓ CSV</a>
+            {(() => {
+              // Exports follow the "Lines" choice: totals only, or every client's
+              // breakdown lines. Defaults to what the table shows now.
+              const gridQS = view === "grid" ? "&view=grid" : "";
+              const pdf = { totals: `${base}${gridQS}&print=1`, all: `${base}${gridQS}&open=all&print=1` };
+              const csv = { totals: `/app/clients/export.csv?view=summary&p=${periodKey}`, all: `/app/clients/export.csv?view=summary&p=${periodKey}&lines=all` };
+              const start = open === "all" ? "all" : "totals";
+              return (
+                <div class="row noprint" style="gap:6px;align-items:center">
+                  <select id="xlines" title="What the PDF and CSV include" style="width:auto;padding:5px 8px;font-size:12px"
+                    data-pdf-totals={pdf.totals} data-pdf-all={pdf.all} data-csv-totals={csv.totals} data-csv-all={csv.all}
+                    onchange="var s=this,v=s.value;document.getElementById('xpdf').href=s.getAttribute('data-pdf-'+v);document.getElementById('xcsv').href=s.getAttribute('data-csv-'+v);">
+                    <option value="totals" selected={start === "totals"}>Totals only</option>
+                    <option value="all" selected={start === "all"}>All lines</option>
+                  </select>
+                  <a id="xpdf" class="btn btn-sm" target="_blank" href={pdf[start]}>⤓ Export PDF</a>
+                  <a id="xcsv" class="btn btn-sm" href={csv[start]}>⤓ CSV</a>
+                </div>
+              );
+            })()}
             <a class="btn btn-sm" href="/app/clients/settings">Settings</a>
             <a class="btn btn-sm" href="/app/clients/close">Month-end close</a>
           </div>
@@ -613,6 +634,9 @@ export const ClientsSummaryPage: FC<ClientsSummaryPageProps> = ({
           </>
         )}
       </div>
+      {autoPrint ? (
+        <script dangerouslySetInnerHTML={{ __html: 'window.addEventListener("load", function () { setTimeout(function () { window.print(); }, 400); });' }} />
+      ) : null}
     </Layout>
   );
 };

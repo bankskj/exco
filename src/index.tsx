@@ -2540,6 +2540,7 @@ app.get("/app/clients", async (c) => {
       xeroCheck={xeroCheck}
       showOverhead={showOverhead}
       showCarry={showCarry}
+      autoPrint={c.req.query("print") === "1"}
     />,
   );
 });
@@ -2834,8 +2835,28 @@ app.get("/app/clients/export.csv", async (c) => {
 
   }
   const result = mergeBillingResults([...resMap.values()]);
-  const rows = (result?.clients ?? []).map((cl) => [esc(cl.name), R2(cl.revenueC), R2(cl.peopleC), R2(cl.directC), R2(cl.contributionC), cl.contributionPct?.toFixed(1) ?? "", R2(cl.overheadC), R2(cl.carryC ?? 0), R2(cl.netC), cl.netPct?.toFixed(1) ?? ""].join(","));
-  return csvResponse(c, `clients-${pKey}.csv`, [`client,revenue,people,direct,balance,balance_pct,overhead,carry,net,net_pct — ${pl}`, ...rows].join("\n"));
+  // ?lines=all adds each client's breakdown under its row (as on screen):
+  // revenue by group, people by staff, direct by report group and by supplier.
+  const allLines = c.req.query("lines") === "all";
+  const rows: string[] = [];
+  for (const cl of result?.clients ?? []) {
+    rows.push([esc(cl.name), allLines ? "Total" : null, "", R2(cl.revenueC), R2(cl.peopleC), R2(cl.directC), R2(cl.contributionC), cl.contributionPct?.toFixed(1) ?? "", R2(cl.overheadC), R2(cl.carryC ?? 0), R2(cl.netC), cl.netPct?.toFixed(1) ?? ""].filter((x) => x !== null).join(","));
+    if (!allLines) continue;
+    const nz = <T extends { amountC: number }>(xs: T[]) => [...xs].filter((x) => x.amountC !== 0).sort((a, b) => Math.abs(b.amountC) - Math.abs(a.amountC));
+    const detail = (section: string, label: string, col: 0 | 1 | 2, amountC: number) => {
+      const cells = ["", "", ""];
+      cells[col] = R2(amountC);
+      rows.push([esc(cl.name), esc(section), esc(label), ...cells, "", "", "", "", "", ""].join(","));
+    };
+    for (const g of nz(cl.revenueByGroup)) detail("Revenue by group", g.group, 0, g.amountC);
+    for (const sp of nz(cl.peopleByStaff)) detail("People by staff", sp.estimated ? `${sp.name} (estimated)` : sp.name, 1, sp.amountC);
+    for (const g of nz(cl.directByGroup)) detail("Direct by report group", g.group, 2, g.amountC);
+    for (const x of nz(cl.directBySupplier)) detail("Direct by supplier", x.supplier, 2, x.amountC);
+  }
+  const head = allLines
+    ? `client,line_type,line,revenue,people,direct,balance,balance_pct,overhead,carry,net,net_pct — ${pl}`
+    : `client,revenue,people,direct,balance,balance_pct,overhead,carry,net,net_pct — ${pl}`;
+  return csvResponse(c, `clients-${pKey}${allLines ? "-all-lines" : ""}.csv`, [head, ...rows].join("\n"));
 });
 
 // ---- Client tracker + project view -------------------------------------------
