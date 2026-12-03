@@ -119,7 +119,7 @@ export function buildFyTable(employees: Employee[], report: PayrollReport, fy: n
   return { months, cells };
 }
 
-const FyTable: FC<{ fy: number; fyChoices: number[]; months: string[]; cells: FyCell[] }> = ({ fy, fyChoices, months, cells }) => {
+const FyTable: FC<{ fy: number; fyChoices: number[]; months: string[]; cells: FyCell[]; hrefFor?: (fy: number) => string }> = ({ fy, fyChoices, months, cells, hrefFor }) => {
   type Col = { kind: "m"; i: number } | { kind: "q"; q: number } | { kind: "fy" };
   const cols: Col[] = [];
   for (let q = 0; q < 4; q++) {
@@ -154,7 +154,7 @@ const FyTable: FC<{ fy: number; fyChoices: number[]; months: string[]; cells: Fy
       <div class="row spread">
         <h3 style="margin:0">Year breakdown — {fyLabel(fy)} <span class="muted" style="font-weight:400;font-size:12px">{fyRangeLabel(fy)}</span></h3>
         <div class="segmented">
-          {fyChoices.map((y) => <a href={`?fy=${y}`} class={y === fy ? "seg active" : "seg"}>{fyLabel(y)}</a>)}
+          {fyChoices.map((y) => <a href={hrefFor ? hrefFor(y) : `?fy=${y}`} class={y === fy ? "seg active" : "seg"}>{fyLabel(y)}</a>)}
         </div>
       </div>
       <p class="muted" style="font-size:12px;margin:6px 0 10px">
@@ -341,6 +341,8 @@ export const PayrollCapturePage: FC<{
   lastCaptured: string;
   lastPaid: Map<string, LastPaid>;
 }> = ({ employees, report, gridPeriods, from, months, metric, typeFilter, saved, lastCaptured, lastPaid }) => {
+  const tableFy = fiscalYearOf(from);
+  const fyTable = buildFyTable(employees, report, tableFy, lastCaptured);
   const visible = typeFilter ? employees.filter((e) => e.type === typeFilter) : employees;
   const cellVal = (empId: string, p: string) => report.matrix.get(empId)?.get(p);
   // Months after the last captured one are "planned": blank cells fall back to
@@ -546,6 +548,8 @@ export const PayrollCapturePage: FC<{
           ) : null}
         </form>
 
+        <FyTable fy={tableFy} fyChoices={fyOptions(report)} months={fyTable.months} cells={fyTable.cells}
+          hrefFor={(y) => qs({ from: `${y - 1}-03`, months: 12 })} />
       </div>
     </Layout>
   );
