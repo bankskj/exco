@@ -3,7 +3,7 @@ import { Layout } from "./layout";
 import { type Employee, type EmployeeType, type PayrollEntry, type LastPaid, EMPLOYEE_TYPES, TYPE_LABEL, hasPaye, registerDrift, lastCapturedPeriod } from "../data/payroll";
 import { formatZAR } from "../lib/money";
 import { label, shortLabel, maxPeriod, fiscalYearOf, fyLabel, fyRangeLabel, formatDMY } from "../lib/period";
-import { lineChart, hBars } from "../lib/charts";
+import { lineChart, columnChart } from "../lib/charts";
 
 type Triple = { gross: number; paye: number; nett: number };
 const zero = (): Triple => ({ gross: 0, paye: 0, nett: 0 });
@@ -293,7 +293,7 @@ export const PayrollReportPage: FC<{
   const quarters = [0, 1, 2, 3].map((q) => {
     const cs = fyTable.cells.slice(q * 3, q * 3 + 3);
     const ms = fyTable.months.slice(q * 3, q * 3 + 3);
-    return { label: `Q${q + 1} · ${shortLabel(ms[0]).split(" ")[0]}–${shortLabel(ms[2]).split(" ")[0]}`, value: cs.reduce((t, c) => t + c.gross, 0), planned: cs.some((c) => c.planned) };
+    return { label: `Q${q + 1} · ${shortLabel(ms[0]).split(" ")[0]}–${shortLabel(ms[2]).split(" ")[0]}`, value: cs.reduce((t, c) => t + c.gross, 0), paid: Math.round((cs.reduce((t, c) => t + c.paid, 0) / 3) * 10) / 10, planned: cs.some((c) => c.planned) };
   });
   const momNett = report.latestTot.nett - report.prevTot.nett;
   const active = employees.filter((e) => e.status === "active").length;
@@ -369,8 +369,8 @@ export const PayrollReportPage: FC<{
             <div dangerouslySetInnerHTML={{ __html: lineChart(trend, { color: "#4f8cff", overlay: { values: paidCount, label: "Staff paid", mainLabel: "Gross" } }) }} />
           </div>
           <div class="card">
-            <h3>Gross by quarter — {fyLabel(fy)}</h3>
-            <div dangerouslySetInnerHTML={{ __html: hBars(quarters.map((q) => ({ label: q.label, value: q.value })), { color: "#6ee7b7" }) }} />
+            <h3>Gross &amp; staff paid by quarter — {fyLabel(fy)}</h3>
+            <div dangerouslySetInnerHTML={{ __html: columnChart(quarters.map((q) => ({ label: q.label, value: q.value, faded: q.planned })), { color: "#6ee7b7", overlay: { values: quarters.map((q) => q.paid), label: "Staff paid (avg)", mainLabel: "Gross" } }) }} />
             {quarters.some((q) => q.planned) ? (
               <p class="muted" style="font-size:11px;margin:6px 0 0">
                 {quarters.filter((q) => q.planned).map((q) => q.label.split(" ·")[0]).join(", ")} include planned months from Staff setup CTC.
