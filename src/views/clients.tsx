@@ -998,20 +998,33 @@ export type ProjectViewPageProps = {
   /** Full export mode: every row broken down + line-item appendix, auto-prints. */
   full?: boolean;
   items?: TrackerLineItems;
+  /** Open expansion: "revenue" | "people" | "direct" | "suppliers" | null. */
+  expand?: string | null;
 };
 
 /**
  * Per-project tracker — same month layout as the client tracker (months + FY
  * total, no quarter columns), plus contract-value and invoiced-to-date KPIs.
  */
-export const ProjectViewPage: FC<ProjectViewPageProps> = ({ client, project, months, perMonth, fyTotal, periodLabel, showOverhead, showCarry, full, items }) => {
+export const ProjectViewPage: FC<ProjectViewPageProps> = ({ client, project, months, perMonth, fyTotal, periodLabel, showOverhead, showCarry, full, items, expand }) => {
+  const isExp = (k: string) => full || expand === k;
+  const tq = `oh=${showOverhead ? 1 : 0}&cy=${showCarry ? 1 : 0}`;
   const adjNet = (a: TrackerAggregate): number => a.contributionC - (showOverhead ? a.overheadC : 0) - (showCarry ? a.carryC : 0);
   const netLabel = showOverhead && showCarry ? "Net" : `Net (excl ${[!showOverhead ? "overhead" : null, !showCarry ? "carry" : null].filter(Boolean).join(" & ")})`;
   const cols: TrackerCol[] = [{ t: "fy" }, ...months.map((_, i): TrackerCol => ({ t: "m", i }))];
   const aggOf = (c: TrackerCol): TrackerAggregate | null => (c.t === "m" ? perMonth[c.i] ?? null : c.t === "fy" ? fyTotal : null);
-  const row = (name: string, get: (a: TrackerAggregate) => number | null, negRed?: boolean, strong?: boolean) => (
+  const row = (name: string, get: (a: TrackerAggregate) => number | null, negRed?: boolean, strong?: boolean, expandKey?: string) => (
     <tr>
-      <td style={`text-align:left${strong ? ";font-weight:700" : ""}`}>{name}</td>
+      <td style={`text-align:left${strong ? ";font-weight:700" : ""}`}>
+        {expandKey && !full ? (
+          <a href={expand === expandKey || (expandKey === "direct" && expand === "suppliers") ? `?${tq}` : `?expand=${expandKey}&${tq}`} style="font-weight:600">
+            {name}{" "}
+            <span class="muted" style="font-size:10px">{expand === expandKey || (expandKey === "direct" && expand === "suppliers") ? "▲" : "▼"}</span>
+          </a>
+        ) : (
+          name
+        )}
+      </td>
       {cols.map((c) => {
         const a = aggOf(c);
         const v = a ? get(a) : null;
@@ -1106,21 +1119,31 @@ export const ProjectViewPage: FC<ProjectViewPageProps> = ({ client, project, mon
               </tr>
             </thead>
             <tbody>
-              {row("Revenue", (a) => a.revenueC)}
-              {full ? revenueGroups.map((g) => sub(g, perMonth.map((m) => (m ? m.revenueByGroup.find((x) => x.group === g)?.amountC ?? 0 : null)))) : null}
-              {row("People", (a) => a.peopleC)}
-              {full
+              {row("Revenue", (a) => a.revenueC, false, false, "revenue")}
+              {isExp("revenue") ? revenueGroups.map((g) => sub(g, perMonth.map((m) => (m ? m.revenueByGroup.find((x) => x.group === g)?.amountC ?? 0 : null)))) : null}
+              {row("People", (a) => a.peopleC, false, false, "people")}
+              {isExp("people")
                 ? staff.map(([eid, st]) =>
                     sub(st.name, perMonth.map((m) => (m ? m.peopleByStaff.filter((x) => x.employeeId === eid).reduce((t, x) => t + x.amountC, 0) : null)), st.estimated ? "estimated" : null),
                   )
                 : null}
-              {row("Direct", (a) => a.directC)}
-              {full ? (
+              {row("Direct", (a) => a.directC, false, false, "direct")}
+              {isExp("direct") ? (
                 <>
-                  {heading("Direct by report group")}
+                  {full ? heading("Direct by report group") : null}
                   {directGroups.map((g) => sub(g, perMonth.map((m) => (m ? m.directByGroup.find((x) => x.group === g)?.amountC ?? 0 : null))))}
-                  {heading("Direct by supplier")}
+                  {full ? null : (
+                    <tr><td style="text-align:left;padding-left:26px" colspan={cols.length + 1}><a href={`?expand=suppliers&${tq}`} style="font-size:12px">by supplier →</a></td></tr>
+                  )}
+                </>
+              ) : null}
+              {isExp("suppliers") ? (
+                <>
+                  {full ? heading("Direct by supplier") : null}
                   {suppliers.map((sp) => sub(sp, perMonth.map((m) => (m ? m.directBySupplier.find((x) => x.supplier === sp)?.amountC ?? 0 : null))))}
+                  {full ? null : (
+                    <tr><td style="text-align:left;padding-left:26px" colspan={cols.length + 1}><a href={`?expand=direct&${tq}`} style="font-size:12px">← by report group</a></td></tr>
+                  )}
                 </>
               ) : null}
               {row("Balance", (a) => a.contributionC, true, true)}

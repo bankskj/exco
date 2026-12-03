@@ -2895,6 +2895,7 @@ app.get("/app/clients/:id/projects/:pid", async (c) => {
     <ProjectViewPage
       full={full}
       items={items}
+      expand={c.req.query("expand") ?? null}
       client={{ id: client.id, name: client.name }}
       project={{ id: project.id, name: project.name, billingType: project.billingType, contractValueC: project.contractValueC, invoicedToDateC }}
       months={months}
