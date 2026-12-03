@@ -93,7 +93,27 @@ function sortedStaff(map: Map<string, StaffPiece>): StaffPiece[] {
   return [...map.values()].sort((a, b) => b.amountC - a.amountC);
 }
 
-export function computePeriod(input: PeriodInput): PeriodResult {
+/** One attributed piece of a source line (revenue or direct cost) landing on a project. */
+export type TraceItem = {
+  projectId: string;
+  lineId: string;
+  txnDate: string;
+  party: string | null; // contact (revenue) or supplier (cost)
+  reference: string | null;
+  description: string | null;
+  glCode: string | null;
+  group: string;
+  amountC: number;
+  /** How the piece got here, e.g. "rule: Hetzner split", "manual split 40%", "unassigned → General". */
+  via: string;
+};
+export type LineTrace = { revenue: TraceItem[]; direct: TraceItem[] };
+
+/**
+ * Pass a LineTrace to also record every revenue / direct-cost piece per
+ * project (exports). Totals are identical with or without it.
+ */
+export function computePeriod(input: PeriodInput, trace?: LineTrace): PeriodResult {
   // ----- Setup ---------------------------------------------------------------
   const catByCode = new Map<string, GlCategory>();
   for (const c of input.categories) catByCode.set(c.code, c);
@@ -140,8 +160,10 @@ export function computePeriod(input: PeriodInput): PeriodResult {
     return a;
   };
 
+  let cur: { id: string; txnDate: string; reference: string | null; description: string | null; glCode: string | null; via: string } | null = null;
   const addDirect = (projectId: string, amountC: number, group: string, supplier: string | null): void => {
     if (amountC === 0) return;
+    if (trace && cur) trace.direct.push({ projectId, lineId: cur.id, txnDate: cur.txnDate, party: supplier, reference: cur.reference, description: cur.description, glCode: cur.glCode, group, amountC, via: cur.via });
     const a = acc(projectId);
     a.directC += amountC;
     addToMap(a.directByGroup, group, amountC);
@@ -202,6 +224,7 @@ export function computePeriod(input: PeriodInput): PeriodResult {
     const a = acc(projectId);
     a.revenueC += line.amountC;
     addToMap(a.revenueByGroup, groupOf(line.glCode), line.amountC);
+    if (trace) trace.revenue.push({ projectId, lineId: line.id, txnDate: line.txnDate, party: line.contactName, reference: line.docNumber, description: line.description, glCode: line.glCode, group: groupOf(line.glCode), amountC: line.amountC, via: line.projectId !== null ? "project override" : line.clientId === null ? "unmapped contact → General" : "client default project" });
   }
   exceptions.unmappedContacts = [...unmapped.entries()].map(([contactName, e]) => ({
     contactName,
@@ -234,6 +257,7 @@ export function computePeriod(input: PeriodInput): PeriodResult {
     costInLinesC += line.amountC;
 
     const group = groupOf(line.glCode);
+    cur = { id: line.id, txnDate: line.txnDate, reference: line.reference, description: line.description, glCode: line.glCode, via: "" };
 
     // Manual splits are an explicit per-line decision — they beat the automatic
     // payee match and rules. A "staff" piece joins that person's people cost
@@ -245,6 +269,7 @@ export function computePeriod(input: PeriodInput): PeriodResult {
         line.amountC,
         manual.map((s) => ({ targetKind: s.targetKind, projectId: s.projectId, employeeId: s.employeeId, pct: s.pct }))
       );
+      cur.via = manual.length > 1 ? "manual split" : "manual assignment";
       for (const p of pieces) {
         if (p.targetKind === "project") addDirect(p.projectId as string, p.amountC, group, line.supplier);
         else if (p.targetKind === "staff") {
@@ -282,6 +307,7 @@ export function computePeriod(input: PeriodInput): PeriodResult {
         }
         continue;
       }
+      cur.via = `rule: ${rule.name}`;
       for (const p of applyRuleSplits(line.amountC, rule)) {
         if (p.targetKind === "project") addDirect(p.projectId as string, p.amountC, group, line.supplier);
         else if (p.targetKind === "staff" && p.employeeId) addToMap(peopleSums, p.employeeId, p.amountC);
@@ -319,6 +345,7 @@ export function computePeriod(input: PeriodInput): PeriodResult {
         description: line.description,
         amountC: line.amountC,
       });
+      cur.via = "unassigned → General";
       addDirect(generalDefault.id, line.amountC, group, line.supplier);
     } else {
       poolC += line.amountC;
@@ -446,6 +473,7 @@ export function computePeriod(input: PeriodInput): PeriodResult {
   const projectIds = new Set(input.projects.map((p) => p.id));
   for (const cb of input.chargebacks ?? []) {
     if (cb.amountC === 0 || !projectIds.has(cb.projectId)) continue;
+    cur = { id: `chargeback:${cb.supplier ?? ""}`, txnDate: `${input.period}-01`, reference: null, description: "Overhead charge-back", glCode: null, via: "charge-back" };
     addDirect(cb.projectId, cb.amountC, "Overhead charge-back", cb.supplier);
     poolC -= cb.amountC;
     chargebackC += cb.amountC;

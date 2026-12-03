@@ -54,7 +54,7 @@ import { buildBillingHealth } from "./data/billing_health";
 import { ActualsPage } from "./views/actuals";
 import { replaceXeroTxns, replaceSalesTxns, listXeroTxns, vendorSpendTotals, listOpenSales, openSalesByMonth, listSalesForMatching, invoiceReplacements, receiptsByMonth, bankOutByMonth } from "./data/actuals";
 // --- Client Billing & Cost Allocation (docs/client-billing.md) -------------
-import { computePeriod } from "./lib/allocation";
+import { computePeriod, type LineTrace } from "./lib/allocation";
 import { firstMatchingRule } from "./lib/billing_rules";
 import type { PeriodResult, ClientResult, ProjectResult, CostRule, StaffAllocation, BillingProject, StaffPiece, GroupAmount, SupplierAmount, TargetKind as BillingTargetKind, Treatment as GlTreatment, OverheadBasis } from "./lib/billing_types";
 import {
@@ -68,7 +68,7 @@ import {
   type AllocationInput, type CostLineView,
 } from "./data/billing";
 import { getActor } from "./auth";
-import { ClientsSummaryPage, ClientTrackerPage, ProjectViewPage, type BillingPeriodKey, type TrackerAggregate } from "./views/clients";
+import { ClientsSummaryPage, ClientTrackerPage, ProjectViewPage, type BillingPeriodKey, type TrackerAggregate, type TrackerLineItems } from "./views/clients";
 import { AllocationsPage, type AllocationsPageProps } from "./views/allocations";
 import { CostInboxPage, CostRulesPage, DirectorSpendPage, type CostInboxTab, type CostInboxLine, type CostRuleListRow, type CostRuleEditing, type CostRulePreviewRow, type DirectorSpendGroup } from "./views/costs";
 import { ChargebacksPage } from "./views/chargebacks";
@@ -2201,6 +2201,45 @@ async function computeBillingMonths(db: D1Database, months: string[]): Promise<M
   return out;
 }
 
+/**
+ * Every revenue and direct-cost line attributed to one client's projects over
+ * `months`, plus the per-staff people pieces. Re-runs the engine with tracing
+ * (closed months included — their lines are frozen, so detail matches unless
+ * rules changed after close; the view flags any difference).
+ */
+async function clientLineItems(db: D1Database, months: string[], clientId: string, resMap: Map<string, PeriodResult>): Promise<TrackerLineItems> {
+  const nowM = nowBillingPeriod();
+  const wanted = months.filter((m) => m >= BILLING_START && m <= nowM);
+  const projects = (await listBillingProjects(db)).filter((p) => p.clientId === clientId);
+  const projName = new Map(projects.map((p) => [p.id, p.name]));
+  const items: TrackerLineItems = { revenue: [], direct: [], people: [] };
+  if (!wanted.length) return items;
+  const inputs = await loadPeriodInputs(db, wanted);
+  for (const m of wanted) {
+    const input = inputs.get(m);
+    if (!input) continue;
+    const trace: LineTrace = { revenue: [], direct: [] };
+    computePeriod(input, trace);
+    const mine = (t: LineTrace["revenue"][number]) => projName.has(t.projectId);
+    const toItem = (t: LineTrace["revenue"][number]) => ({
+      month: m, txnDate: t.txnDate, party: t.party, reference: t.reference, description: t.description,
+      glCode: t.glCode, group: t.group, project: projName.get(t.projectId) ?? t.projectId, via: t.via, amountC: t.amountC,
+    });
+    items.revenue.push(...trace.revenue.filter(mine).map(toItem));
+    items.direct.push(...trace.direct.filter(mine).map(toItem));
+    const cl = resMap.get(m)?.clients.find((x) => x.clientId === clientId);
+    for (const pr of cl?.projects ?? []) {
+      for (const sp of pr.peopleByStaff) {
+        if (sp.amountC !== 0) items.people.push({ month: m, name: sp.name, project: pr.name, amountC: sp.amountC, estimated: sp.estimated });
+      }
+    }
+  }
+  const byDate = (a: { txnDate: string }, b: { txnDate: string }) => (a.txnDate < b.txnDate ? -1 : a.txnDate > b.txnDate ? 1 : 0);
+  items.revenue.sort(byDate);
+  items.direct.sort(byDate);
+  return items;
+}
+
 const mergeGroupAmounts = (lists: GroupAmount[][]): GroupAmount[] => {
   const m = new Map<string, number>();
   for (const list of lists) for (const g of list) m.set(g.group, (m.get(g.group) ?? 0) + g.amountC);
@@ -2714,12 +2753,46 @@ app.get("/app/clients/export.csv", async (c) => {
   const resMap = await computeBillingMonths(db, months);
   if (view === "client") {
     const id = String(c.req.query("id") ?? "");
-    const rows: string[] = [];
-    for (const [m, res] of resMap) {
-      const cl = res.clients.find((x) => x.clientId === id);
-      if (cl) rows.push([m, esc(cl.name), R2(cl.revenueC), R2(cl.peopleC), R2(cl.directC), R2(cl.contributionC), R2(cl.overheadC), R2(cl.carryC ?? 0), R2(cl.netC)].join(","));
-    }
-    return csvResponse(c, `client-${id}.csv`, ["month,client,revenue,people,direct,balance,overhead,carry,net", ...rows].join("\n"));
+    const client = (await listClients(db)).find((x) => x.id === id);
+    const fy = fiscalYearOf(nowBillingPeriod());
+    const fyMonths = rangeInclusive(`${fy - 1}-03`, `${fy}-02`);
+    const fyRes = await computeBillingMonths(db, fyMonths);
+    const per = fyMonths.map((m) => fyRes.get(m)?.clients.find((x) => x.clientId === id) ?? null);
+    const cell = (v: number | null) => (v == null ? "" : R2(v));
+    const out: string[] = [];
+    out.push(esc(`${client?.name ?? id} — ${fyLabel(fy)} tracker (amounts excl VAT)`));
+    out.push(["row", ...fyMonths, "FY total"].join(","));
+    const gridRow = (label: string, vals: (number | null)[]) =>
+      out.push([esc(label), ...vals.map(cell), R2(vals.reduce<number>((t, v) => t + (v ?? 0), 0))].join(","));
+    const uniq = <T,>(xs: T[]) => [...new Set(xs)];
+    gridRow("Revenue", per.map((r) => r?.revenueC ?? null));
+    for (const g of uniq(per.flatMap((r) => r?.revenueByGroup.map((x) => x.group) ?? [])))
+      gridRow(`  Revenue · ${g}`, per.map((r) => (r ? r.revenueByGroup.find((x) => x.group === g)?.amountC ?? 0 : null)));
+    gridRow("People", per.map((r) => r?.peopleC ?? null));
+    const staff = new Map<string, string>();
+    for (const r of per) for (const sp of r?.peopleByStaff ?? []) staff.set(sp.employeeId, sp.name);
+    for (const [eid, name] of staff)
+      gridRow(`  People · ${name}`, per.map((r) => (r ? r.peopleByStaff.find((x) => x.employeeId === eid)?.amountC ?? 0 : null)));
+    gridRow("Direct", per.map((r) => r?.directC ?? null));
+    for (const g of uniq(per.flatMap((r) => r?.directByGroup.map((x) => x.group) ?? [])))
+      gridRow(`  Direct · ${g}`, per.map((r) => (r ? r.directByGroup.find((x) => x.group === g)?.amountC ?? 0 : null)));
+    for (const sup of uniq(per.flatMap((r) => r?.directBySupplier.map((x) => x.supplier) ?? [])))
+      gridRow(`  Direct supplier · ${sup}`, per.map((r) => (r ? r.directBySupplier.find((x) => x.supplier === sup)?.amountC ?? 0 : null)));
+    gridRow("Balance", per.map((r) => r?.contributionC ?? null));
+    gridRow("Overhead recovery", per.map((r) => r?.overheadC ?? null));
+    gridRow("Carry (General Sales loss)", per.map((r) => (r ? r.carryC ?? 0 : null)));
+    gridRow("Net (after overhead & carry)", per.map((r) => r?.netC ?? null));
+    const items = await clientLineItems(db, fyMonths, id, fyRes);
+    out.push("");
+    out.push("LINE ITEMS");
+    out.push("section,month,date,party,reference,description,account,group,project,how_allocated,amount_excl");
+    const li = (sec: string) => (r: TrackerLineItems["revenue"][number]) =>
+      out.push([sec, r.month, r.txnDate, esc(r.party), esc(r.reference), esc(r.description), r.glCode ?? "", esc(r.group), esc(r.project), esc(r.via), R2(r.amountC)].join(","));
+    items.revenue.forEach(li("revenue"));
+    for (const p of items.people) out.push(["people", p.month, "", esc(p.name), "", "", "", "People", esc(p.project), p.estimated ? "estimated from payroll" : "share % of Xero payments", R2(p.amountC)].join(","));
+    items.direct.forEach(li("direct"));
+    return csvResponse(c, `client-${(client?.name ?? id).replace(/[^A-Za-z0-9]+/g, "-")}-${fyLabel(fy)}.csv`, out.join("\n"));
+
   }
   const result = mergeBillingResults([...resMap.values()]);
   const rows = (result?.clients ?? []).map((cl) => [esc(cl.name), R2(cl.revenueC), R2(cl.peopleC), R2(cl.directC), R2(cl.contributionC), cl.contributionPct?.toFixed(1) ?? "", R2(cl.overheadC), R2(cl.carryC ?? 0), R2(cl.netC), cl.netPct?.toFixed(1) ?? ""].join(","));
@@ -2748,8 +2821,12 @@ app.get("/app/clients/:id", async (c) => {
   );
   const fyTotal = perMonth.reduce(aggAdd, EMPTY_AGG);
   const projects = (await listBillingProjects(db)).filter((p) => p.clientId === id && p.status === "open");
+  const full = c.req.query("full") === "1";
+  const items = full ? await clientLineItems(db, months, id, resMap) : undefined;
   return c.html(
     <ClientTrackerPage
+      full={full}
+      items={items}
       client={{ id: client.id, name: client.name, isGeneral: client.isGeneral }}
       months={months}
       perMonth={perMonth}

@@ -590,6 +590,80 @@ export type ClientTrackerPageProps = {
   /** View toggles (?oh= / ?cy=): include overhead recovery / carry in Net. */
   showOverhead: boolean;
   showCarry: boolean;
+  /** Full export mode: every row expanded + line-item appendix, auto-prints. */
+  full?: boolean;
+  items?: TrackerLineItems;
+};
+
+export type TrackerLineItem = {
+  month: string;
+  txnDate: string;
+  party: string | null;
+  reference: string | null;
+  description: string | null;
+  glCode: string | null;
+  group: string;
+  project: string;
+  via: string;
+  amountC: number;
+};
+export type TrackerPeopleItem = { month: string; name: string; project: string; amountC: number; estimated: boolean };
+export type TrackerLineItems = { revenue: TrackerLineItem[]; direct: TrackerLineItem[]; people: TrackerPeopleItem[] };
+
+const formatDMYs = (iso: string): string => (iso.length >= 10 ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : iso);
+
+const LineItemTable: FC<{ title: string; rows: TrackerLineItem[]; partyLabel: string; summaryC: number }> = ({ title, rows, partyLabel, summaryC }) => {
+  const total = rows.reduce((t, r) => t + r.amountC, 0);
+  return (
+    <div class="section-block lineitems">
+      <h3 style="margin:0 0 6px">{title} <span class="muted" style="font-size:12px;font-weight:400">· {rows.length} line(s)</span></h3>
+      <div class="tablewrap">
+        <table class="grid">
+          <thead>
+            <tr>
+              <th style="text-align:left">Date</th>
+              <th style="text-align:left">{partyLabel}</th>
+              <th style="text-align:left">Reference</th>
+              <th style="text-align:left">Description</th>
+              <th style="text-align:left">Account</th>
+              <th style="text-align:left">Project</th>
+              <th style="text-align:left">How allocated</th>
+              <th>Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.length === 0 ? (
+              <tr><td colspan={8} style="text-align:left" class="muted">No lines.</td></tr>
+            ) : null}
+            {rows.map((r) => (
+              <tr>
+                <td style="text-align:left;white-space:nowrap">{formatDMYs(r.txnDate)}</td>
+                <td style="text-align:left">{r.party ?? "—"}</td>
+                <td style="text-align:left">{r.reference ?? ""}</td>
+                <td style="text-align:left">{r.description ?? ""}</td>
+                <td style="text-align:left;white-space:nowrap">{r.glCode ?? "—"} <span class="muted" style="font-size:11px">{r.group}</span></td>
+                <td style="text-align:left">{r.project}</td>
+                <td style="text-align:left" class="muted">{r.via}</td>
+                <td class={`num ${r.amountC < 0 ? "neg" : ""}`}>{R(r.amountC)}</td>
+              </tr>
+            ))}
+            <tr>
+              <td colspan={7} style="text-align:left;font-weight:700">Total</td>
+              <td class="num" style="font-weight:700">{R(total)}</td>
+            </tr>
+            {total !== summaryC ? (
+              <tr>
+                <td colspan={8} style="text-align:left" class="warn">
+                  Differs from the tracker row ({R(summaryC)}) by {R(summaryC - total)} — closed months show their frozen
+                  snapshot, while line detail is re-run with today's rules.
+                </td>
+              </tr>
+            ) : null}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
 };
 
 type TrackerCol = { t: "m"; i: number } | { t: "q"; i: number } | { t: "fy" };
@@ -650,7 +724,10 @@ export const ClientTrackerPage: FC<ClientTrackerPageProps> = ({
   periodLabel,
   showOverhead,
   showCarry,
+  full,
+  items,
 }) => {
+  const isExp = (k: string) => full || expand === k;
   const adjNet = (a: TrackerAggregate): number => a.contributionC - (showOverhead ? a.overheadC : 0) - (showCarry ? a.carryC : 0);
   const netLabel = showOverhead && showCarry ? "Net" : `Net (excl ${[!showOverhead ? "overhead" : null, !showCarry ? "carry" : null].filter(Boolean).join(" & ")})`;
   const cols = buildCols(months);
@@ -752,7 +829,11 @@ export const ClientTrackerPage: FC<ClientTrackerPageProps> = ({
           </div>
           <div class="row" style="gap:8px;margin-top:10px;align-items:center">
             <DeductionToggles showOverhead={showOverhead} showCarry={showCarry} />
-            <ExportPdfButton />
+            {full ? (
+              <ExportPdfButton label="Print / save PDF" />
+            ) : (
+              <a class="btn btn-sm" target="_blank" href={`?full=1&oh=${showOverhead ? 1 : 0}&cy=${showCarry ? 1 : 0}`}>⤓ Export PDF</a>
+            )}
             <a class="btn btn-sm" href={`/app/clients/export.csv?view=client&id=${client.id}`}>⤓ CSV</a>
           </div>
         </div>
@@ -770,55 +851,54 @@ export const ClientTrackerPage: FC<ClientTrackerPageProps> = ({
             <TrackerHead months={months} cols={cols} firstLabel={client.name} />
             <tbody>
               {numRow("Revenue", (a) => a.revenueC, { expandKey: "revenue" })}
-              {expand === "revenue"
+              {isExp("revenue")
                 ? revenueGroups.map((g) =>
                     subRow(g, perMonth.map((m) => (m ? m.revenueByGroup.find((x) => x.group === g)?.amountC ?? 0 : null))),
                   )
                 : null}
               {numRow("People", (a) => a.peopleC, { expandKey: "people" })}
-              {expand === "people"
-                ? staffPieces.map(([empId, s]) =>
+              {isExp("people")
+                ? staffPieces.map(([empId, st]) =>
                     subRow(
-                      s.name,
+                      st.name,
                       perMonth.map((m) => (m ? m.peopleByStaff.find((x) => x.employeeId === empId)?.amountC ?? 0 : null)),
-                      s.estimated ? "estimated" : null,
-                      (() => {
-                        const parts = perMonth
-                          .map((m, i) => {
-                            const amt = m?.peopleByStaff.find((x) => x.employeeId === empId)?.amountC ?? 0;
-                            return m && m.peopleC > 0 && amt > 0
-                              ? `${shortLabel(months[i])} ${Math.round((amt / m.peopleC) * 100)}%`
-                              : null;
-                          })
-                          .filter((p): p is string => p != null);
-                        return parts.length ? `of month people: ${parts.join(" · ")}` : null;
-                      })(),
+                      st.estimated ? "estimated" : null,
                     ),
                   )
                 : null}
               {numRow("Direct", (a) => a.directC, { expandKey: "direct" })}
-              {expand === "direct" ? (
+              {isExp("direct") ? (
                 <>
+                  {full ? (
+                    <tr><td style="text-align:left;padding-left:26px;font-size:11px" class="muted" colspan={cols.length + 1}>Direct by report group</td></tr>
+                  ) : null}
                   {directGroups.map((g) =>
                     subRow(g, perMonth.map((m) => (m ? m.directByGroup.find((x) => x.group === g)?.amountC ?? 0 : null))),
                   )}
-                  <tr>
-                    <td style="text-align:left;padding-left:26px" colspan={cols.length + 1}>
-                      <a href={`?expand=suppliers&oh=${showOverhead ? 1 : 0}&cy=${showCarry ? 1 : 0}`} style="font-size:12px">by supplier →</a>
-                    </td>
-                  </tr>
+                  {full ? null : (
+                    <tr>
+                      <td style="text-align:left;padding-left:26px" colspan={cols.length + 1}>
+                        <a href={`?expand=suppliers&oh=${showOverhead ? 1 : 0}&cy=${showCarry ? 1 : 0}`} style="font-size:12px">by supplier →</a>
+                      </td>
+                    </tr>
+                  )}
                 </>
               ) : null}
-              {expand === "suppliers" ? (
+              {isExp("suppliers") ? (
                 <>
+                  {full ? (
+                    <tr><td style="text-align:left;padding-left:26px;font-size:11px" class="muted" colspan={cols.length + 1}>Direct by supplier</td></tr>
+                  ) : null}
                   {suppliers.map((sup) =>
                     subRow(sup, perMonth.map((m) => (m ? m.directBySupplier.find((x) => x.supplier === sup)?.amountC ?? 0 : null))),
                   )}
-                  <tr>
-                    <td style="text-align:left;padding-left:26px" colspan={cols.length + 1}>
-                      <a href={`?expand=direct&oh=${showOverhead ? 1 : 0}&cy=${showCarry ? 1 : 0}`} style="font-size:12px">← by report group</a>
-                    </td>
-                  </tr>
+                  {full ? null : (
+                    <tr>
+                      <td style="text-align:left;padding-left:26px" colspan={cols.length + 1}>
+                        <a href={`?expand=direct&oh=${showOverhead ? 1 : 0}&cy=${showCarry ? 1 : 0}`} style="font-size:12px">← by report group</a>
+                      </td>
+                    </tr>
+                  )}
                 </>
               ) : null}
               {numRow("Balance", (a) => a.contributionC, { negRed: true, strong: true })}
@@ -854,6 +934,40 @@ export const ClientTrackerPage: FC<ClientTrackerPageProps> = ({
         <p class="muted" style="font-size:12px;margin-top:8px">
           Variance = Net − (budget revenue − budget cost). Months with no computed result show “—”.
         </p>
+        {full && items ? (
+          <>
+            <h2 class="section-block" style="margin-bottom:4px">Line items — {periodLabel}</h2>
+            <LineItemTable title="Revenue" rows={items.revenue} partyLabel="Contact" summaryC={fyTotal.revenueC} />
+            <div class="section-block lineitems">
+              <h3 style="margin:0 0 6px">People <span class="muted" style="font-size:12px;font-weight:400">· staff cost per month by share %</span></h3>
+              <div class="tablewrap">
+                <table class="grid">
+                  <thead>
+                    <tr><th style="text-align:left">Month</th><th style="text-align:left">Staff</th><th style="text-align:left">Project</th><th style="text-align:left">Basis</th><th>Amount</th></tr>
+                  </thead>
+                  <tbody>
+                    {items.people.map((r) => (
+                      <tr>
+                        <td style="text-align:left">{label(r.month)}</td>
+                        <td style="text-align:left">{r.name}</td>
+                        <td style="text-align:left">{r.project}</td>
+                        <td style="text-align:left" class="muted">{r.estimated ? "estimated from payroll" : "Xero payments"}</td>
+                        <td class={`num ${r.amountC < 0 ? "neg" : ""}`}>{R(r.amountC)}</td>
+                      </tr>
+                    ))}
+                    <tr>
+                      <td colspan={4} style="text-align:left;font-weight:700">Total</td>
+                      <td class="num" style="font-weight:700">{R(items.people.reduce((t, r) => t + r.amountC, 0))}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            <LineItemTable title="Direct costs" rows={items.direct} partyLabel="Supplier" summaryC={fyTotal.directC} />
+            <style dangerouslySetInnerHTML={{ __html: "@page { size: A4 landscape; margin: 10mm; } @media print { .tablewrap { overflow: visible !important; } table.grid { font-size: 8.5px; } table.grid th, table.grid td { padding: 3px 5px !important; } .lineitems { break-inside: auto; } }" }} />
+            <script dangerouslySetInnerHTML={{ __html: 'window.addEventListener("load", function () { setTimeout(function () { window.print(); }, 400); });' }} />
+          </>
+        ) : null}
       </div>
     </Layout>
   );
