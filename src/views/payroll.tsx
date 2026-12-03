@@ -563,7 +563,11 @@ export const PayrollStaffPage: FC<{
   importMsg?: string;
   lastCaptured: string;
   lastPaid: Map<string, LastPaid>;
-}> = ({ employees, show, saved, importMsg, lastCaptured, lastPaid }) => {
+  report: PayrollReport;
+  fy: number;
+}> = ({ employees, show, saved, importMsg, lastCaptured, lastPaid, report, fy }) => {
+  const fyTable = buildFyTable(employees, report, fy, lastCaptured);
+  const fyChoices = [...new Set([...fyOptions(report), fy])].sort((a, b) => a - b);
   const nActive = employees.filter((e) => e.status === "active").length;
   const nInactive = employees.length - nActive;
   const visible = show === "all" ? employees : employees.filter((e) => e.status === show);
@@ -598,6 +602,8 @@ export const PayrollStaffPage: FC<{
         <a href="/app/payroll/staff?show=all" class={show === "all" ? "seg active" : "seg"}>All ({employees.length})</a>
       </div>
       <EmployeeManager employees={visible} show={show} lastPaid={lastPaid} />
+      <FyTable fy={fy} fyChoices={fyChoices} months={fyTable.months} cells={fyTable.cells}
+        hrefFor={(y) => `/app/payroll/staff?fy=${y}${show !== "active" ? `&show=${show}` : ""}`} />
     </div>
   </Layout>
   );

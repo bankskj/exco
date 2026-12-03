@@ -356,6 +356,8 @@ app.get("/app/payroll/capture", async (c) => {
 app.get("/app/payroll/staff", async (c) => {
   const [employees, entries] = await Promise.all([listEmployees(c.env.DB), listPayrollEntries(c.env.DB)]);
   const lastCaptured = lastCapturedPeriod(employees, entries);
+  const fyQ = Number(c.req.query("fy"));
+  const staffFy = Number.isInteger(fyQ) && fyQ > 2000 && fyQ < 2100 ? fyQ : fiscalYearOf(lastCaptured || new Date().toISOString().slice(0, 7));
   const showRaw = c.req.query("show");
   const show = showRaw === "inactive" || showRaw === "all" ? showRaw : "active";
   const imp = c.req.query("import");
@@ -368,7 +370,8 @@ app.get("/app/payroll/staff", async (c) => {
   const msg = c.req.query("msg") ? decodeURIComponent(String(c.req.query("msg"))) : undefined;
   return c.html(
     <PayrollStaffPage employees={employees} show={show} saved={c.req.query("saved") === "1"} importMsg={importMsg ?? msg}
-      lastCaptured={lastCaptured} lastPaid={lastPaidByEmployee(entries, lastCaptured)} />,
+      lastCaptured={lastCaptured} lastPaid={lastPaidByEmployee(entries, lastCaptured)}
+      report={buildPayrollReport(employees, entries)} fy={staffFy} />,
   );
 });
 
