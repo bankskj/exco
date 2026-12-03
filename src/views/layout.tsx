@@ -129,6 +129,10 @@ td.fc { color: #f6c453; } /* forecast cell tint */
   background: transparent; border: 1px solid var(--border); border-radius: 6px; color: var(--text); }
 .drawer td input:focus { outline: none; border-color: var(--accent); background: #0c0f14; }
 
+/* Cross-linked rows (#e-<id>) light up when opened from another page */
+tr:target td { background: rgba(79,140,255,.14); }
+tr[id] { scroll-margin-top: 90px; }
+
 /* Badges & bits */
 .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid var(--border); }
 .badge.income { color: var(--accent-2); border-color: rgba(110,231,183,.35); }

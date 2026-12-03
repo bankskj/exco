@@ -85,6 +85,10 @@ import {
   setEmployeeType,
   fillPayeFromDefaults,
   pruneEntriesAfter,
+  lastCapturedPeriod,
+  lastPaidByEmployee,
+  syncFutureEntries,
+  hasPaye,
   EMPLOYEE_TYPES,
 } from "./data/payroll";
 import {
@@ -320,7 +324,7 @@ app.get("/app/payroll", async (c) => {
 });
 
 app.get("/app/payroll/capture", async (c) => {
-  const { employees, report } = await loadPayroll(c.env.DB);
+  const { employees, entries, report } = await loadPayroll(c.env.DB);
   // Default window: 6 months starting two months back (today Sep → from Jul).
   const defaultFrom = addMonths(new Date().toISOString().slice(0, 7), -2);
   const fromRaw = c.req.query("from");
@@ -332,13 +336,16 @@ app.get("/app/payroll/capture", async (c) => {
   const tRaw = c.req.query("type");
   const typeFilter = EMPLOYEE_TYPES.includes(tRaw as any) ? (tRaw as (typeof EMPLOYEE_TYPES)[number]) : null;
   const gridPeriods = seq(from, months);
+  const lastCaptured = lastCapturedPeriod(employees, entries);
   return c.html(
-    <PayrollCapturePage employees={employees} report={report} gridPeriods={gridPeriods} from={from} months={months} metric={metric} typeFilter={typeFilter} saved={c.req.query("saved") === "1"} />,
+    <PayrollCapturePage employees={employees} report={report} gridPeriods={gridPeriods} from={from} months={months} metric={metric} typeFilter={typeFilter} saved={c.req.query("saved") === "1"}
+      lastCaptured={lastCaptured} lastPaid={lastPaidByEmployee(entries, lastCaptured)} />,
   );
 });
 
 app.get("/app/payroll/staff", async (c) => {
-  const employees = await listEmployees(c.env.DB);
+  const [employees, entries] = await Promise.all([listEmployees(c.env.DB), listPayrollEntries(c.env.DB)]);
+  const lastCaptured = lastCapturedPeriod(employees, entries);
   const showRaw = c.req.query("show");
   const show = showRaw === "inactive" || showRaw === "all" ? showRaw : "active";
   const imp = c.req.query("import");
@@ -349,7 +356,31 @@ app.get("/app/payroll/staff", async (c) => {
     if (m) importMsg = `Import complete: ${m[1]} employee(s) updated, ${m[2]} created.`;
   }
   const msg = c.req.query("msg") ? decodeURIComponent(String(c.req.query("msg"))) : undefined;
-  return c.html(<PayrollStaffPage employees={employees} show={show} saved={c.req.query("saved") === "1"} importMsg={importMsg ?? msg} />);
+  return c.html(
+    <PayrollStaffPage employees={employees} show={show} saved={c.req.query("saved") === "1"} importMsg={importMsg ?? msg}
+      lastCaptured={lastCaptured} lastPaid={lastPaidByEmployee(entries, lastCaptured)} />,
+  );
+});
+
+// Grid → register: set CTC (and default PAYE for ZA staff) to each ticked
+// person's last paid month, then carry the new figures into future months.
+app.post("/app/payroll/employees/sync", async (c) => {
+  const b = await c.req.parseBody({ all: true });
+  const ids = new Set(([] as unknown[]).concat(b.sync ?? []).map(String));
+  const [employees, entries] = await Promise.all([listEmployees(c.env.DB), listPayrollEntries(c.env.DB)]);
+  const lastCaptured = lastCapturedPeriod(employees, entries);
+  const lastPaid = lastPaidByEmployee(entries, lastCaptured);
+  let n = 0;
+  for (const e of employees) {
+    const last = lastPaid.get(e.id);
+    if (!ids.has(e.id) || !last) continue;
+    const paye_default = hasPaye(e.type) && last.paye > 0 ? last.paye : e.paye_default;
+    await updateEmployee(c.env.DB, e.id, { ...e, ctc: last.gross, paye_default });
+    await syncFutureEntries(c.env.DB, e.id, lastCaptured, { ctc: e.ctc, paye: e.paye_default }, { ctc: last.gross, paye: paye_default });
+    n++;
+  }
+  const show = ["inactive", "all"].includes(String(b.show)) ? `&show=${b.show}` : "";
+  return c.redirect(`/app/payroll/staff?msg=${encodeURIComponent(`Register updated from last paid month for ${n} ${n === 1 ? "person" : "people"}.`)}${show}`);
 });
 
 app.post("/app/payroll/save", async (c) => {
@@ -409,7 +440,8 @@ app.post("/app/payroll/employee", async (c) => {
 
 app.post("/app/payroll/employees/save", async (c) => {
   const b = await c.req.parseBody();
-  const employees = await listEmployees(c.env.DB);
+  const [employees, allEntries] = await Promise.all([listEmployees(c.env.DB), listPayrollEntries(c.env.DB)]);
+  const lastCaptured = lastCapturedPeriod(employees, allEntries);
   for (const e of employees) {
     const name = b[`en_${e.id}`];
     if (typeof name !== "string") continue; // row not present in this submit
@@ -439,6 +471,7 @@ app.post("/app/payroll/employees/save", async (c) => {
     if (changed) {
       await updateEmployee(c.env.DB, e.id, { name: trimmedName, mentor, ctc, paye_default, type, status, inactive_date });
       if (status === "inactive" && inactive_date) await pruneEntriesAfter(c.env.DB, e.id, inactive_date.slice(0, 7));
+      await syncFutureEntries(c.env.DB, e.id, lastCaptured, { ctc: e.ctc, paye: e.paye_default }, { ctc, paye: hasPaye(type) ? paye_default : 0 });
     }
   }
   return c.redirect(`/app/payroll/staff?saved=1${["inactive","all"].includes(String(b.show)) ? `&show=${b.show}` : ""}`);

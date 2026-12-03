@@ -1,6 +1,6 @@
 import type { FC } from "hono/jsx";
 import { Layout } from "./layout";
-import { type Employee, type EmployeeType, type PayrollEntry, EMPLOYEE_TYPES, TYPE_LABEL, hasPaye } from "../data/payroll";
+import { type Employee, type EmployeeType, type PayrollEntry, type LastPaid, EMPLOYEE_TYPES, TYPE_LABEL, hasPaye, registerDrift } from "../data/payroll";
 import { formatZAR } from "../lib/money";
 import { label, shortLabel, maxPeriod, fiscalYearOf, fyLabel, fyRangeLabel, formatDMY } from "../lib/period";
 import { lineChart, hBars } from "../lib/charts";
@@ -206,22 +206,16 @@ export const PayrollCapturePage: FC<{
   metric: Metric;
   typeFilter: EmployeeType | null;
   saved?: boolean;
-}> = ({ employees, report, gridPeriods, from, months, metric, typeFilter, saved }) => {
+  lastCaptured: string;
+  lastPaid: Map<string, LastPaid>;
+}> = ({ employees, report, gridPeriods, from, months, metric, typeFilter, saved, lastCaptured, lastPaid }) => {
   const visible = typeFilter ? employees.filter((e) => e.type === typeFilter) : employees;
   const cellVal = (empId: string, p: string) => report.matrix.get(empId)?.get(p);
   // Months after the last captured one are "planned": blank cells fall back to
   // CTC / default PAYE for active staff — the same values the grid displays.
   // A month only counts as captured once most active employees have entries,
   // so a stray early cell (or a cleared zero) can't switch off the prefill.
-  const activeCount = employees.filter((e) => e.status === "active").length;
-  const entryCount = new Map<string, number>();
-  for (const byPeriod of report.matrix.values()) {
-    for (const p of byPeriod.keys()) entryCount.set(p, (entryCount.get(p) ?? 0) + 1);
-  }
-  const capturedThreshold = Math.max(1, Math.ceil(activeCount / 2));
-  const lastCaptured = [...entryCount.entries()]
-    .filter(([, n]) => n >= capturedThreshold)
-    .reduce((max, [p]) => (p > max ? p : max), "");
+  const nDrift = employees.filter((e) => e.status === "active" && registerDrift(e, lastPaid.get(e.id))).length;
   const isPlanned = (p: string) => p > lastCaptured;
   const cutOff = (e: Employee, p: string) => e.status === "inactive" && !!e.inactive_date && p > e.inactive_date.slice(0, 7);
   // Still on payroll for this month — active, or leaving later (paid through a future month).
@@ -270,6 +264,13 @@ export const PayrollCapturePage: FC<{
         <SubNav active="capture" />
 
         {saved ? <div class="callout section-block">✓ Changes saved.</div> : null}
+        <p class="muted section-block" style="font-size:12px;margin-bottom:0">
+          Rates (CTC, default PAYE, type, status) live in <a href="/app/payroll/staff">Staff setup</a> — click a name to edit it there.
+          Months after {lastCaptured ? shortLabel(lastCaptured) : "the last captured month"} prefill from those rates.
+          {nDrift > 0 ? (
+            <> <a href="/app/payroll/staff#drift">⚠ {nDrift} {nDrift === 1 ? "person's" : "people's"} CTC differs from their last paid month</a> — review and sync there.</>
+          ) : null}
+        </p>
 
         <div class="row spread section-block">
           <div class="row" style="gap:10px">
@@ -328,10 +329,11 @@ export const PayrollCapturePage: FC<{
           <input type="hidden" name="from" value={from} />
           <input type="hidden" name="months" value={String(months)} />
           <div class="tablewrap section-block">
-            <table class="grid fixed" style={`min-width:${400 + gridPeriods.length * 100}px`}>
+            <table class="grid fixed" style={`min-width:${500 + gridPeriods.length * 100}px`}>
               <colgroup>
                 <col style="width:170px" />
                 <col style="width:96px" />
+                <col style="width:110px" />
                 <col style="width:110px" />
                 {gridPeriods.map(() => <col style="width:100px" />)}
               </colgroup>
@@ -340,17 +342,28 @@ export const PayrollCapturePage: FC<{
                   <th>Employee</th>
                   <th>Type</th>
                   <th>Mentor</th>
+                  <th title="From Staff setup — drives planned months">{metric === "paye" ? "Default PAYE" : "CTC"}</th>
                   {gridPeriods.map((p) => <th>{shortLabel(p)}</th>)}
                 </tr>
               </thead>
               <tbody>
                 {visible.map((e) => {
                   const payeDisabled = metric === "paye" && !hasPaye(e.type);
+                  const last = lastPaid.get(e.id);
+                  const drift = e.status === "active" ? registerDrift(e, last) : null;
+                  const rate = metric === "paye" ? (hasPaye(e.type) ? e.paye_default : null) : metric === "nett" ? (e.ctc != null ? e.ctc - (hasPaye(e.type) ? e.paye_default : 0) : null) : e.ctc;
+                  const staffHref = `/app/payroll/staff${e.status === "inactive" ? "?show=inactive" : ""}#e-${e.id}`;
                   return (
-                    <tr>
-                      <td>{e.name}{e.status === "inactive" ? <span class="muted"> · inact</span> : null}</td>
+                    <tr id={`e-${e.id}`}>
+                      <td><a href={staffHref} title="Edit in Staff setup">{e.name}</a>{e.status === "inactive" ? <span class="muted"> · inact</span> : null}</td>
                       <td><TypeBadge type={e.type} /></td>
                       <td class="muted">{e.mentor || "—"}</td>
+                      <td class="num">
+                        <a href={staffHref} class="muted" style="text-decoration:none">{rate != null ? formatZAR(rate) : "—"}</a>
+                        {drift && last ? (
+                          <span title={`Last paid ${shortLabel(last.period)}: gross ${formatZAR(last.gross)}${hasPaye(e.type) ? `, PAYE ${formatZAR(last.paye)}` : ""}. Sync it in Staff setup.`} style="color:#f6c453"> ⚠</span>
+                        ) : null}
+                      </td>
                       {gridPeriods.map((p) => {
                         // Months after an inactive date are closed for capture.
                         if (e.status === "inactive" && e.inactive_date && p > e.inactive_date.slice(0, 7)) {
@@ -387,6 +400,7 @@ export const PayrollCapturePage: FC<{
                   <td>Total {metric}{typeFilter ? ` · ${TYPE_LABEL[typeFilter]}` : ""}</td>
                   <td></td>
                   <td></td>
+                  <td></td>
                   {gridPeriods.map((p) => <td class="num">{formatZAR(colTotal(p))}</td>)}
                 </tr>
               </tbody>
@@ -406,10 +420,18 @@ export const PayrollCapturePage: FC<{
 };
 
 /** Staff setup — the payroll register: names, types, CTC, PAYE defaults, status. */
-export const PayrollStaffPage: FC<{ employees: Employee[]; show: "active" | "inactive" | "all"; saved?: boolean; importMsg?: string }> = ({ employees, show, saved, importMsg }) => {
+export const PayrollStaffPage: FC<{
+  employees: Employee[];
+  show: "active" | "inactive" | "all";
+  saved?: boolean;
+  importMsg?: string;
+  lastCaptured: string;
+  lastPaid: Map<string, LastPaid>;
+}> = ({ employees, show, saved, importMsg, lastCaptured, lastPaid }) => {
   const nActive = employees.filter((e) => e.status === "active").length;
   const nInactive = employees.length - nActive;
   const visible = show === "all" ? employees : employees.filter((e) => e.status === show);
+  const drifted = employees.filter((e) => e.status === "active" && registerDrift(e, lastPaid.get(e.id)));
   return (
   <Layout title="Payroll · Staff setup" authed section="people" wide>
     <div class="container">
@@ -421,18 +443,31 @@ export const PayrollStaffPage: FC<{ employees: Employee[]; show: "active" | "ina
       <SubNav active="staff" />
       {saved ? <div class="callout section-block">✓ Changes saved.</div> : null}
       {importMsg ? <div class="callout section-block">{importMsg}</div> : null}
+      <p class="muted section-block" style="font-size:12px;margin-bottom:0">
+        One register drives both pages. Changing a CTC or default PAYE here also updates months captured ahead
+        of time (after {lastCaptured ? shortLabel(lastCaptured) : "the last captured month"}) that still hold the old figure;
+        months already paid never change. Click <strong>Last paid</strong> to open that person on the capture sheet.
+      </p>
+      {drifted.length > 0 ? (
+        <div id="drift" class="callout section-block">
+          <strong>⚠ {drifted.length} active {drifted.length === 1 ? "person's" : "people's"} register differs from their last paid month</strong>
+          {" "}({drifted.map((e) => e.name).join(", ")}). Tick <strong>Sync</strong> on a row and click
+          {" "}<button form="empsync" class="btn btn-sm" type="submit">Use last paid as CTC / PAYE</button>
+          {" "}— or type the right CTC and Save employees. Variable pay (freelancers) can stay as it is.
+        </div>
+      ) : null}
       <div class="segmented section-block">
         <a href="/app/payroll/staff" class={show === "active" ? "seg active" : "seg"}>Active ({nActive})</a>
         <a href="/app/payroll/staff?show=inactive" class={show === "inactive" ? "seg active" : "seg"}>Inactive ({nInactive})</a>
         <a href="/app/payroll/staff?show=all" class={show === "all" ? "seg active" : "seg"}>All ({employees.length})</a>
       </div>
-      <EmployeeManager employees={visible} show={show} />
+      <EmployeeManager employees={visible} show={show} lastPaid={lastPaid} />
     </div>
   </Layout>
   );
 };
 
-const EmployeeManager: FC<{ employees: Employee[]; show?: string }> = ({ employees, show }) => (
+const EmployeeManager: FC<{ employees: Employee[]; show?: string; lastPaid: Map<string, LastPaid> }> = ({ employees, show, lastPaid }) => (
   <div class="section-block card">
     <div class="row spread">
       <h3 style="margin:0">Employees</h3>
@@ -466,14 +501,19 @@ const EmployeeManager: FC<{ employees: Employee[]; show?: string }> = ({ employe
     {/* Bulk-edit form: inputs below associate via form="empbulk" so per-row
         Delete forms don't nest inside it (nested forms are invalid HTML). */}
     <form id="empbulk" method="post" action="/app/payroll/employees/save"><input type="hidden" name="show" value={show ?? "active"} /></form>
+    <form id="empsync" method="post" action="/app/payroll/employees/sync"><input type="hidden" name="show" value={show ?? "active"} /></form>
     <div class="tablewrap">
       <table class="grid">
         <thead>
-          <tr><th>Name</th><th>Type</th><th>Mentor</th><th>CTC / gross</th><th>Default PAYE</th><th>Default nett</th><th>Status</th><th></th></tr>
+          <tr><th>Name</th><th>Type</th><th>Mentor</th><th>CTC / gross</th><th>Default PAYE</th><th>Default nett</th><th>Last paid</th><th>Status</th><th></th></tr>
         </thead>
         <tbody>
-          {employees.map((e) => (
-            <tr>
+          {employees.map((e) => {
+            const last = lastPaid.get(e.id);
+            const drift = e.status === "active" ? registerDrift(e, last) : null;
+            const warn = "color:#f6c453";
+            return (
+            <tr id={`e-${e.id}`}>
               <td><input form="empbulk" type="text" name={`en_${e.id}`} value={e.name} style="text-align:left;width:150px" /></td>
               <td>
                 <select form="empbulk" name={`et_${e.id}`} style="padding:4px 8px;font-size:12px;width:auto">
@@ -490,6 +530,22 @@ const EmployeeManager: FC<{ employees: Employee[]; show?: string }> = ({ employe
                 )}
               </td>
               <td class="num muted">{e.ctc != null ? formatZAR(e.ctc - (hasPaye(e.type) ? e.paye_default : 0)) : "—"}</td>
+              <td class="num">
+                {last ? (
+                  <a href={`/app/payroll/capture?metric=gross#e-${e.id}`} title="Open on the capture sheet" style="text-decoration:none">
+                    <span style={drift?.gross ? warn : ""}>{formatZAR(last.gross)}</span>
+                    {hasPaye(e.type) && last.paye > 0 ? <span class="cellhint" style={drift?.paye ? warn : ""}> PAYE {formatZAR(last.paye)}</span> : null}
+                    <div class="cellhint">{shortLabel(last.period)}</div>
+                  </a>
+                ) : (
+                  <span class="muted">—</span>
+                )}
+                {drift ? (
+                  <label class="cellhint" style="display:block;margin:2px 0 0;cursor:pointer">
+                    <input form="empsync" type="checkbox" name="sync" value={e.id} style="width:auto;margin:0 4px 0 0" />Sync
+                  </label>
+                ) : null}
+              </td>
               <td>
                 <select form="empbulk" name={`es_${e.id}`} style="padding:4px 8px;font-size:12px;width:auto">
                   <option value="active" selected={e.status === "active"}>active</option>
@@ -511,7 +567,8 @@ const EmployeeManager: FC<{ employees: Employee[]; show?: string }> = ({ employe
                 </form>
               </td>
             </tr>
-          ))}
+            );
+          })}
         </tbody>
       </table>
     </div>
