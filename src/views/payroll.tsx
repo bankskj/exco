@@ -285,6 +285,10 @@ export const PayrollReportPage: FC<{
   const trend = report.periods
     .filter((p) => !lastCaptured || p <= lastCaptured)
     .map((p) => ({ label: shortLabel(p), value: report.monthly.get(p)!.gross }));
+  // People with gross pay in each trend month (same months as the line).
+  const paidCount = report.periods
+    .filter((p) => !lastCaptured || p <= lastCaptured)
+    .map((p) => [...report.matrix.values()].filter((byP) => (byP.get(p)?.gross ?? 0) > 0).length);
   // Quarterly gross for the selected FY (planned months included, like the year breakdown).
   const quarters = [0, 1, 2, 3].map((q) => {
     const cs = fyTable.cells.slice(q * 3, q * 3 + 3);
@@ -361,8 +365,8 @@ export const PayrollReportPage: FC<{
 
         <div class="grid section-block" style="grid-template-columns: 1.6fr 1fr; gap:18px">
           <div class="card">
-            <h3>Monthly gross cost</h3>
-            <div dangerouslySetInnerHTML={{ __html: lineChart(trend, { color: "#4f8cff" }) }} />
+            <h3>Monthly gross cost &amp; staff paid</h3>
+            <div dangerouslySetInnerHTML={{ __html: lineChart(trend, { color: "#4f8cff", overlay: { values: paidCount, label: "Staff paid", mainLabel: "Gross" } }) }} />
           </div>
           <div class="card">
             <h3>Gross by quarter — {fyLabel(fy)}</h3>

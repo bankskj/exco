@@ -29,11 +29,21 @@ function niceScale(min: number, max: number): { lo: number; hi: number } {
  * Line chart with an actual→forecast split (solid then dashed), a highlighted
  * zero baseline (used to read cash-runway crossover), and sparse x labels.
  */
-export function lineChart(points: Pt[], opts?: { width?: number; height?: number; color?: string }): string {
+export function lineChart(
+  points: Pt[],
+  opts?: {
+    width?: number;
+    height?: number;
+    color?: string;
+    /** Second series on its own right-hand axis (e.g. a headcount), aligned to `points`. */
+    overlay?: { values: number[]; color?: string; label: string; mainLabel: string };
+  },
+): string {
   const W = opts?.width ?? 720;
   const H = opts?.height ?? 240;
   const color = opts?.color ?? ACCENT;
-  const m = { t: 16, r: 16, b: 28, l: 64 };
+  const ov = opts?.overlay;
+  const m = { t: ov ? 26 : 16, r: ov ? 44 : 16, b: 28, l: 64 };
   const iw = W - m.l - m.r;
   const ih = H - m.t - m.b;
   if (points.length === 0) return emptyChart(W, H);
@@ -90,7 +100,26 @@ export function lineChart(points: Pt[], opts?: { width?: number; height?: number
     }
   });
 
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" preserveAspectRatio="xMidYMid meet" font-family="-apple-system,Segoe UI,Roboto,sans-serif" role="img">${grid}${zero}${area}${solidLine}${dashLine}${dots}${xlabels}</svg>`;
+  // Overlay series: own 0-based scale on the right axis, drawn over the main line.
+  let overlay = "";
+  if (ov && ov.values.length === points.length) {
+    const oc = ov.color ?? "#f6c453";
+    const omax = Math.max(1, ...ov.values);
+    const ohi = Math.ceil(omax * 1.15);
+    const oy = (v: number) => m.t + ih - (v / ohi) * ih;
+    for (let s = 0; s <= steps; s++) {
+      const v = (ohi * s) / steps;
+      overlay += `<text x="${W - m.r + 8}" y="${(oy(v) + 4).toFixed(1)}" fill="${oc}" font-size="11" opacity="0.8">${Math.round(v)}</text>`;
+    }
+    const ocoords = ov.values.map((v, i) => ({ x: x(i), y: oy(v) }));
+    overlay += `<path d="${toPath(ocoords)}" fill="none" stroke="${oc}" stroke-width="2"/>`;
+    overlay += ocoords.map((c, i) => `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="2.5" fill="${oc}"><title>${esc(points[i].label)}: ${ov.values[i]}</title></circle>`).join("");
+    overlay += `<rect x="${m.l}" y="6" width="10" height="3" fill="${color}"/><text x="${m.l + 14}" y="11" fill="${TEXT}" font-size="11">${esc(ov.mainLabel)}</text>`;
+    const lx = m.l + 24 + ov.mainLabel.length * 6.2;
+    overlay += `<rect x="${lx.toFixed(1)}" y="6" width="10" height="3" fill="${oc}"/><text x="${(lx + 14).toFixed(1)}" y="11" fill="${TEXT}" font-size="11">${esc(ov.label)} (right axis)</text>`;
+  }
+
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" preserveAspectRatio="xMidYMid meet" font-family="-apple-system,Segoe UI,Roboto,sans-serif" role="img">${grid}${zero}${area}${solidLine}${dashLine}${dots}${overlay}${xlabels}</svg>`;
 }
 
 /** Income (up, green) vs Cost (down, red) bars per month, plus a net line. */
