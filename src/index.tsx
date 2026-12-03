@@ -42,7 +42,7 @@ import { authUrl, exchangeCode, persistTokens, ensureAccessToken, fetchConnectio
 import { getAllMeta } from "./data/db";
 import { LOGO_PNG_B64 } from "./assets/logo";
 import { getSignedCookie, setSignedCookie } from "hono/cookie";
-import { PayrollReportPage, PayrollCapturePage, PayrollStaffPage, buildPayrollReport } from "./views/payroll";
+import { PayrollReportPage, PayrollCapturePage, PayrollStaffPage, buildPayrollReport, buildFyTable } from "./views/payroll";
 import { ForecastPage, type EntryMap, type ForecastTab } from "./views/cashflow_edit";
 import type { DebitOrder } from "./lib/debit_orders";
 import { FinanceOverviewPage } from "./views/finance_overview";
@@ -322,7 +322,15 @@ app.get("/app/payroll", async (c) => {
   const [employees, entries] = await Promise.all([listEmployees(c.env.DB), listPayrollEntries(c.env.DB)]);
   const m = c.req.query("m");
   const report = buildPayrollReport(employees, entries, m && isPeriod(m) ? m : null);
-  return c.html(<PayrollReportPage employees={employees} report={report} />);
+  const lastCaptured = lastCapturedPeriod(employees, entries);
+  const curFy = fiscalYearOf(report.latest ?? new Date().toISOString().slice(0, 7));
+  const fyQ = Number(c.req.query("fy"));
+  const fy = Number.isInteger(fyQ) && fyQ > 2000 && fyQ < 2100 ? fyQ : curFy;
+  const dataFys = report.periods.map(fiscalYearOf);
+  const fyChoices = [...new Set([...dataFys, curFy, curFy + 1, fy])].sort((a, b) => a - b);
+  return c.html(
+    <PayrollReportPage employees={employees} report={report} fy={fy} fyChoices={fyChoices} fyTable={buildFyTable(employees, report, fy, lastCaptured)} lastCaptured={lastCaptured} />,
+  );
 });
 
 app.get("/app/payroll/capture", async (c) => {

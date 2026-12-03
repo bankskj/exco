@@ -1,6 +1,6 @@
 import type { FC } from "hono/jsx";
 import { Layout } from "./layout";
-import { type Employee, type EmployeeType, type PayrollEntry, type LastPaid, EMPLOYEE_TYPES, TYPE_LABEL, hasPaye, registerDrift } from "../data/payroll";
+import { type Employee, type EmployeeType, type PayrollEntry, type LastPaid, EMPLOYEE_TYPES, TYPE_LABEL, hasPaye, registerDrift, lastCapturedPeriod } from "../data/payroll";
 import { formatZAR } from "../lib/money";
 import { label, shortLabel, maxPeriod, fiscalYearOf, fyLabel, fyRangeLabel, formatDMY } from "../lib/period";
 import { lineChart, hBars } from "../lib/charts";
@@ -41,8 +41,11 @@ export function buildPayrollReport(employees: Employee[], entries: PayrollEntry[
 
   // Reporting month: the selected one if it has data, else the latest COMPLETED
   // period with data (never a future month that happens to be pre-captured).
+  // "Completed" = the last month most active staff were captured in, so one
+  // pre-captured December entry doesn't become the headline month.
   const nowMonth = new Date().toISOString().slice(0, 7);
-  const completed = periods.filter((p) => p <= nowMonth && (monthly.get(p)?.gross ?? 0) > 0);
+  const captured = lastCapturedPeriod(employees, entries);
+  const completed = periods.filter((p) => p <= nowMonth && (!captured || p <= captured) && (monthly.get(p)?.gross ?? 0) > 0);
   const latest = selected && periodsSet.has(selected) ? selected : completed.length ? completed[completed.length - 1] : maxPeriod(periods);
   const idx = latest ? periods.indexOf(latest) : -1;
   const prev = idx > 0 ? periods[idx - 1] : null;
@@ -76,6 +79,122 @@ export function buildPayrollReport(employees: Employee[], entries: PayrollEntry[
   return { periods, matrix, monthly, latest, latestTot, prevTot, headcountPaid, byMentor, byType, totalNett };
 }
 
+type FyCell = { gross: number; paye: number; paid: number; byType: Record<EmployeeType, number>; planned: boolean };
+
+/**
+ * One FY by month: captured pay where it exists; months after the last
+ * captured month are planned from the register (CTC / default PAYE), the same
+ * prefill the capture sheet and client billing use.
+ */
+export function buildFyTable(employees: Employee[], report: PayrollReport, fy: number, lastCaptured: string): { months: string[]; cells: FyCell[] } {
+  const months = Array.from({ length: 12 }, (_, i) => {
+    const d = new Date(Date.UTC(fy - 1, 2 + i, 1));
+    return d.toISOString().slice(0, 7);
+  });
+  const cells = months.map((p) => {
+    const planned = !!lastCaptured && p > lastCaptured;
+    const c: FyCell = { gross: 0, paye: 0, paid: 0, byType: { za: 0, international: 0, freelancer: 0 }, planned };
+    for (const e of employees) {
+      const got = report.matrix.get(e.id)?.get(p);
+      let g = 0;
+      let t = 0;
+      if (got) {
+        g = got.gross;
+        t = got.paye;
+      } else if (planned) {
+        const onPayroll = e.status === "active" || (!!e.inactive_date && p <= e.inactive_date.slice(0, 7));
+        if (onPayroll && e.ctc != null && e.ctc > 0) {
+          g = e.ctc;
+          t = hasPaye(e.type) ? e.paye_default : 0;
+        }
+      }
+      if (g === 0 && t === 0) continue;
+      c.gross += g;
+      c.paye += t;
+      if (g > 0) c.paid++;
+      c.byType[e.type] = (c.byType[e.type] ?? 0) + g;
+    }
+    return c;
+  });
+  return { months, cells };
+}
+
+const FyTable: FC<{ fy: number; fyChoices: number[]; months: string[]; cells: FyCell[] }> = ({ fy, fyChoices, months, cells }) => {
+  type Col = { kind: "m"; i: number } | { kind: "q"; q: number } | { kind: "fy" };
+  const cols: Col[] = [];
+  for (let q = 0; q < 4; q++) {
+    for (let k = 0; k < 3; k++) cols.push({ kind: "m", i: q * 3 + k });
+    cols.push({ kind: "q", q });
+  }
+  cols.push({ kind: "fy" });
+  const idx = (c: Col): number[] => (c.kind === "m" ? [c.i] : c.kind === "q" ? [c.q * 3, c.q * 3 + 1, c.q * 3 + 2] : months.map((_, i) => i));
+  const sum = (c: Col, f: (x: FyCell) => number) => idx(c).reduce((s, i) => s + f(cells[i]), 0);
+  const anyPlanned = (c: Col) => idx(c).some((i) => cells[i].planned);
+  const head = (c: Col) => (c.kind === "m" ? shortLabel(months[c.i]) : c.kind === "q" ? `Q${c.q + 1}` : fyLabel(fy));
+  const strong = (c: Col) => (c.kind === "m" ? "" : "font-weight:700;background:rgba(255,255,255,.03)");
+  const rows: { label: string; f: (x: FyCell) => number; money: boolean; avg?: boolean; sub?: boolean }[] = [
+    { label: "Gross", f: (x) => x.gross, money: true },
+    { label: "PAYE", f: (x) => x.paye, money: true },
+    { label: "Nett", f: (x) => x.gross - x.paye, money: true },
+    { label: "ZA (PAYE) gross", f: (x) => x.byType.za, money: true, sub: true },
+    { label: "International gross", f: (x) => x.byType.international, money: true, sub: true },
+    { label: "Freelancer gross", f: (x) => x.byType.freelancer, money: true, sub: true },
+    { label: "People paid (avg)", f: (x) => x.paid, money: false, avg: true },
+  ];
+  const cellVal = (r: (typeof rows)[number], c: Col): string => {
+    if (!r.money) {
+      const n = idx(c).length;
+      const v = sum(c, r.f) / (c.kind === "m" ? 1 : n);
+      return c.kind === "m" ? String(v) : v.toFixed(1);
+    }
+    return formatZAR(sum(c, r.f));
+  };
+  return (
+    <div class="section-block card">
+      <div class="row spread">
+        <h3 style="margin:0">Year breakdown — {fyLabel(fy)} <span class="muted" style="font-weight:400;font-size:12px">{fyRangeLabel(fy)}</span></h3>
+        <div class="segmented">
+          {fyChoices.map((y) => <a href={`?fy=${y}`} class={y === fy ? "seg active" : "seg"}>{fyLabel(y)}</a>)}
+        </div>
+      </div>
+      <p class="muted" style="font-size:12px;margin:6px 0 10px">
+        Captured pay by month, quarter and full year. <span style="color:#f6c453">Planned</span> months (after the last captured month)
+        use each person's Staff setup CTC and default PAYE; quarter and FY totals include them.
+      </p>
+      <div class="tablewrap">
+        <table class="grid fixed" style="min-width:1500px">
+          <colgroup>
+            <col style="width:170px" />
+            {cols.map((c) => <col style={`width:${c.kind === "m" ? 84 : 96}px`} />)}
+          </colgroup>
+          <thead>
+            <tr>
+              <th style="text-align:left"></th>
+              {cols.map((c) => (
+                <th style={`${strong(c)}${c.kind === "m" && cells[c.i].planned ? ";color:#f6c453" : ""}`} title={c.kind === "m" && cells[c.i].planned ? "Planned from Staff setup" : undefined}>
+                  {head(c)}{c.kind !== "m" && anyPlanned(c) ? <span style="color:#f6c453"> *</span> : null}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr class={r.label === "Nett" ? "total" : ""}>
+                <td style={`text-align:left${r.sub ? ";padding-left:18px" : ""}`} class={r.sub ? "muted" : ""}>{r.label}</td>
+                {cols.map((c) => (
+                  <td class={`num${r.sub ? " muted" : ""}`} style={`${strong(c)}${c.kind === "m" && cells[c.i].planned ? ";color:#f6c453;opacity:.85" : ""}`}>
+                    {cellVal(r, c)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
 const Kpi: FC<{ label: string; value: string; sub?: string; tone?: string }> = ({ label, value, sub, tone }) => (
   <div class="kpi">
     <div class="k-label">{label}</div>
@@ -98,8 +217,19 @@ const TypeBadge: FC<{ type: EmployeeType }> = ({ type }) => (
 );
 
 /** Report view — read-only KPIs, by-type table, charts. */
-export const PayrollReportPage: FC<{ employees: Employee[]; report: PayrollReport }> = ({ employees, report }) => {
-  const trend = report.periods.map((p) => ({ label: shortLabel(p), value: report.monthly.get(p)!.nett }));
+export const PayrollReportPage: FC<{
+  employees: Employee[];
+  report: PayrollReport;
+  fy: number;
+  fyChoices: number[];
+  fyTable: { months: string[]; cells: FyCell[] };
+  lastCaptured: string;
+}> = ({ employees, report, fy, fyChoices, fyTable, lastCaptured }) => {
+  // The trend stops at the last captured month — a lone pre-captured entry
+  // ahead of it isn't a real month of pay.
+  const trend = report.periods
+    .filter((p) => !lastCaptured || p <= lastCaptured)
+    .map((p) => ({ label: shortLabel(p), value: report.monthly.get(p)!.nett }));
   const momNett = report.latestTot.nett - report.prevTot.nett;
   const active = employees.filter((e) => e.status === "active").length;
 
@@ -138,6 +268,8 @@ export const PayrollReportPage: FC<{ employees: Employee[]; report: PayrollRepor
           <Kpi label={`PAYE — ${report.latest ? label(report.latest) : "—"}`} value={formatZAR(report.latestTot.paye)} sub="ZA employees only" />
           <Kpi label="Active headcount" value={String(active)} sub={`${report.headcountPaid} paid in ${report.latest ? label(report.latest) : "—"}`} />
         </div>
+
+        <FyTable fy={fy} fyChoices={fyChoices} months={fyTable.months} cells={fyTable.cells} />
 
         <div class="section-block card">
           <h3>By employee type — {report.latest ? label(report.latest) : "—"}</h3>
