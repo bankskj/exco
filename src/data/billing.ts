@@ -259,7 +259,7 @@ export async function loadPeriodInputs(db: D1Database, periods: string[]): Promi
   const marks = sorted.map(() => "?").join(",");
   const q = async (sql: string, ...binds: unknown[]): Promise<any[]> => ((await db.prepare(sql).bind(...binds).all()).results ?? []) as any[];
 
-  const [periodRows, clientRows, projectRows, categoryRows, revenueRows, costRows, splitRows2, ruleRows, splitRows, allocationRows, budgetRows, shareRows, staffRows, payrollRows] = await Promise.all([
+  const [periodRows, clientRows, projectRows, categoryRows, revenueRows, costRows, splitRows2, ruleRows, splitRows, allocationRows, budgetRows, shareRows, staffRows, payrollRows, payrollCountRows] = await Promise.all([
     q(`SELECT period, overhead_basis FROM billing_periods WHERE period IN (${marks})`, ...sorted),
     q("SELECT id, name, short_name, is_general, sort_order, active FROM clients WHERE active = 1 ORDER BY sort_order, name"),
     q("SELECT id, client_id, name, code, is_default, billing_type, contract_value_c, start_period, end_period, status FROM projects ORDER BY name"),
@@ -272,8 +272,9 @@ export async function loadPeriodInputs(db: D1Database, periods: string[]): Promi
     q("SELECT employee_id, period, target_kind, project_id, pct FROM staff_allocations WHERE period <= ? ORDER BY period, employee_id", maxPeriod),
     q(`SELECT project_id, period, revenue_c, cost_c FROM project_budgets WHERE period IN (${marks})`, ...sorted),
     q(`SELECT period, client_id, pct FROM overhead_fixed_shares WHERE period IN (${marks})`, ...sorted),
-    q("SELECT id, name, default_target, loading_pct FROM employees ORDER BY sort_order, name"),
+    q("SELECT id, name, default_target, loading_pct, ctc, status, inactive_date FROM employees ORDER BY sort_order, name"),
     q(`SELECT employee_id, period, gross, paye FROM payroll_entries WHERE period IN (${marks})`, ...sorted),
+    q("SELECT period, COUNT(*) AS n FROM payroll_entries GROUP BY period"),
   ]);
 
   const clients = clientRows.map(mapClient);
@@ -326,6 +327,18 @@ export async function loadPeriodInputs(db: D1Database, periods: string[]): Promi
     payeBy.set(`${p.employee_id}|${p.period}`, Math.round(Number(p.paye ?? 0) * 100));
   }
 
+  // Months after the last captured payroll month are planned: with no entry,
+  // a person on payroll is estimated at their register CTC — the same prefill
+  // the capture sheet shows (see lastCapturedPeriod in data/payroll).
+  const activeN = staffRows.filter((r) => r.status === "active").length;
+  const capturedMin = Math.max(1, Math.ceil(activeN / 2));
+  const lastCaptured = payrollCountRows.reduce((m: string, r: any) => (Number(r.n) >= capturedMin && String(r.period) > m ? String(r.period) : m), "");
+  const plannedGrossC = (r: any, period: string): number | null => {
+    if (period <= lastCaptured || r.ctc == null || !(Number(r.ctc) > 0)) return null;
+    const onPayroll = r.status === "active" || (r.inactive_date && period <= String(r.inactive_date).slice(0, 7));
+    return onPayroll ? Math.round(Number(r.ctc) * 100) : null;
+  };
+
   for (const period of sorted) {
     out.set(period, {
       period,
@@ -341,7 +354,7 @@ export async function loadPeriodInputs(db: D1Database, periods: string[]): Promi
         name: String(r.name),
         defaultTarget: r.default_target as StaffMember["defaultTarget"],
         loadingPct: Number(r.loading_pct ?? 0),
-        payrollGrossC: grossBy.get(`${r.id}|${period}`) ?? null,
+        payrollGrossC: grossBy.get(`${r.id}|${period}`) ?? plannedGrossC(r, period),
         payrollPayeC: payeBy.get(`${r.id}|${period}`) ?? null,
       })),
       allocations: allAllocations.filter((a) => a.period <= period),
