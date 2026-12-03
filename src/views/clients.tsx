@@ -58,7 +58,7 @@ export type ClientsSummaryPageProps = {
   periodLabel: string;
   months: string[];
   view: "table" | "grid";
-  monthlyNet: { month: string; byClient: Record<string, number> }[] | null;
+  monthlyNet: { month: string; poolC: number; byClient: Record<string, number> }[] | null;
   lastSyncLabel: string | null;
   closedBadge?: string | null;
   /** The Xero P&L (accrual) for the same window — the tie-out strip under the table. */
@@ -343,6 +343,36 @@ export const ClientsSummaryPage: FC<ClientsSummaryPageProps> = ({
                         return <td class={`num ${fy < 0 ? "neg" : ""}`}>{R(fy)}</td>;
                       })()}
                     </tr>
+                    {(() => {
+                      // Reference rows, as in the table view: the shared overhead pool
+                      // per month (not in Total), then the company after overheads.
+                      const poolOf = (m: string) => monthlyNet?.find((e) => e.month === m)?.poolC ?? 0;
+                      const totalOf = (m: string) => result.clients.reduce((s, c) => s + (monthlyNet?.find((e) => e.month === m)?.byClient[c.clientId] ?? 0), 0);
+                      const ohOf = (m: string) => (showOverhead ? 0 : -poolOf(m));
+                      const afterOf = (m: string) => totalOf(m) + ohOf(m);
+                      if (!months.some((m) => poolOf(m) !== 0)) return null;
+                      const ohFy = months.reduce((s, m) => s + ohOf(m), 0);
+                      const afterFy = months.reduce((s, m) => s + afterOf(m), 0);
+                      return (
+                        <>
+                          <tr class="muted" title={showOverhead ? "Shared overhead pool — already recovered from the clients above" : "Shared overhead pool — reference only, not included in Total"}>
+                            <td style="text-align:left">
+                              <span style="font-weight:600">Overheads</span>
+                              <span class="badge manual" style="margin-left:8px">reference</span>
+                            </td>
+                            {months.map((m) =>
+                              showOverhead ? <td class="num" title={`Pool ${R(poolOf(m))}, recovered from clients`}>—</td> : <td class="num neg">{R(ohOf(m))}</td>,
+                            )}
+                            {showOverhead ? <td class="num">—</td> : <td class="num neg">{R(ohFy)}</td>}
+                          </tr>
+                          <tr class="total">
+                            <td style="text-align:left">After overheads</td>
+                            {months.map((m) => <td class={`num ${afterOf(m) < 0 ? "neg" : ""}`}>{R(afterOf(m))}</td>)}
+                            <td class={`num ${afterFy < 0 ? "neg" : ""}`}>{R(afterFy)}</td>
+                          </tr>
+                        </>
+                      );
+                    })()}
                   </tbody>
                 </table>
               </div>

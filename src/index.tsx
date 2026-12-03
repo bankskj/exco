@@ -2395,7 +2395,7 @@ app.get("/app/clients", async (c) => {
   const gridNet = (cl: ClientResult): number => cl.contributionC - (showOverhead ? cl.overheadC : 0) - (showCarry ? cl.carryC : 0);
   const monthlyNet =
     view === "grid"
-      ? computed.map((m) => ({ month: m, byClient: Object.fromEntries(resMap.get(m)!.clients.map((cl) => [cl.clientId, gridNet(cl)])) }))
+      ? computed.map((m) => ({ month: m, poolC: resMap.get(m)!.poolC, byClient: Object.fromEntries(resMap.get(m)!.clients.map((cl) => [cl.clientId, gridNet(cl)])) }))
       : null;
   let closedBadge: string | null = null;
   if (months.length === 1) {
