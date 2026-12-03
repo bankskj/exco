@@ -439,6 +439,18 @@ export function computePeriod(input: PeriodInput): PeriodResult {
       return w < 0 ? 0 : w;
     });
 
+  // ----- Overhead charge-backs ---------------------------------------------
+  // A fixed monthly amount per supplier, taken out of the pool and charged to
+  // one project as direct cost — before the remaining pool is spread.
+  let chargebackC = 0;
+  const projectIds = new Set(input.projects.map((p) => p.id));
+  for (const cb of input.chargebacks ?? []) {
+    if (cb.amountC === 0 || !projectIds.has(cb.projectId)) continue;
+    addDirect(cb.projectId, cb.amountC, "Overhead charge-back", cb.supplier);
+    poolC -= cb.amountC;
+    chargebackC += cb.amountC;
+  }
+
   const chain: EffectiveBasis[] =
     input.overheadBasis === "fixed"
       ? ["fixed", "revenue", "direct_cost", "equal"]
@@ -658,6 +670,7 @@ export function computePeriod(input: PeriodInput): PeriodResult {
     clients,
     poolC,
     poolPeopleC,
+    chargebackC,
     excludedC: excludedCatC + splitExcludedC,
     excludedRevenueC,
     totals,

@@ -109,6 +109,7 @@ export const CostInboxPage: FC<CostInboxPageProps> = ({
           <div class="row" style="gap:8px;margin-top:16px">
             <a class="btn btn-sm" href="/app/costs/directors">Director spend →</a>
             <a class="btn btn-sm" href="/app/costs/rules">Rules →</a>
+            <a class="btn btn-sm" href="/app/costs/chargebacks">Charge-backs →</a>
           </div>
         </div>
 

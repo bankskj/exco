@@ -64,13 +64,14 @@ import {
   closeProject, listCategories as listGlCategories, setCategoryTreatment, listContactMappings, setFixedShares,
   saveAllocations, copyAllocationsForward, clearAllocations, listDefaultAllocations, applyDefaultAllocations,
   listRevenueLinesForPeriods, listCostLinesForPeriods,
-  setRevenueProjectOverride, setCostSplits, importCsv, listRules, saveRule, deleteRule, rulePreview, listAudit,
+  setRevenueProjectOverride, setCostSplits, importCsv, listChargebacks, saveChargeback, setChargebackMonth, deleteChargeback, listRules, saveRule, deleteRule, rulePreview, listAudit,
   type AllocationInput, type CostLineView,
 } from "./data/billing";
 import { getActor } from "./auth";
 import { ClientsSummaryPage, ClientTrackerPage, ProjectViewPage, type BillingPeriodKey, type TrackerAggregate } from "./views/clients";
 import { AllocationsPage, type AllocationsPageProps } from "./views/allocations";
 import { CostInboxPage, CostRulesPage, DirectorSpendPage, type CostInboxTab, type CostInboxLine, type CostRuleListRow, type CostRuleEditing, type CostRulePreviewRow, type DirectorSpendGroup } from "./views/costs";
+import { ChargebacksPage } from "./views/chargebacks";
 import { RevenueLinesPage, type RevenueLineRow } from "./views/revenue_lines";
 import { ClientsSettingsPage, type SettingsClient } from "./views/clients_settings";
 import { ClientClosePage, type CloseCheck } from "./views/clients_close";
@@ -2314,7 +2315,8 @@ function mergeBillingResults(parts: PeriodResult[]): PeriodResult | null {
     overheadBasis: parts[0].overheadBasis,
     clients: clientOrder.map((id) => mergeClientResults(byClient.get(id)!)),
     poolC: sum((p) => p.poolC),
-    poolPeopleC: sum((p) => p.poolPeopleC),
+    poolPeopleC: sum((p) => p.poolPeopleC ?? 0),
+    chargebackC: sum((p) => p.chargebackC ?? 0),
     excludedC: sum((p) => p.excludedC),
     excludedRevenueC: sum((p) => p.excludedRevenueC),
     totals: {
@@ -3208,6 +3210,90 @@ const ruleToEditing = (r: CostRule): CostRuleEditing => ({
   effectiveFrom: r.effectiveFrom,
   effectiveTo: r.effectiveTo,
   splits: r.splits.map((s) => ({ projectId: s.projectId, employeeId: s.employeeId, pct: s.pct, fixedC: s.fixedC, isRemainder: s.isRemainder })),
+});
+
+// ----- Overhead charge-backs: fixed monthly amounts out of the overhead pool -----
+const cbFy = (v: string | undefined): number => {
+  const n = Number(v);
+  return Number.isInteger(n) && n > 2000 && n < 2100 ? n : fiscalYearOf(new Date().toISOString().slice(0, 7));
+};
+const randsToCents = (raw: string): number => Math.round(parseMoney(raw) * 100);
+
+app.get("/app/costs/chargebacks", async (c) => {
+  const db = c.env.DB;
+  const fy = cbFy(c.req.query("fy"));
+  const months = seq(`${fy - 1}-03`, 12);
+  const [rows, targets, supRows] = await Promise.all([
+    listChargebacks(db),
+    billingTargetOptions(db),
+    db.prepare("SELECT supplier, COUNT(*) n FROM cost_lines WHERE supplier IS NOT NULL AND supplier <> '' GROUP BY supplier ORDER BY n DESC LIMIT 400").all<any>(),
+  ]);
+  const supplierCost: Record<string, Record<string, number>> = {};
+  const names = [...new Set(rows.map((r) => r.supplier.trim().toLowerCase()))];
+  if (names.length) {
+    const { results } = await db
+      .prepare(`SELECT LOWER(TRIM(supplier)) s, period, SUM(amount_c) c FROM cost_lines WHERE period >= ? AND period <= ? AND LOWER(TRIM(supplier)) IN (${names.map(() => "?").join(",")}) GROUP BY s, period`)
+      .bind(months[0], months[11], ...names)
+      .all<any>();
+    for (const r of results ?? []) (supplierCost[r.s] ??= {})[r.period] = Number(r.c);
+  }
+  const curFy = fiscalYearOf(new Date().toISOString().slice(0, 7));
+  const fyChoices = [...new Set([curFy - 1, curFy, curFy + 1, fy])].sort((a, b) => a - b);
+  return c.html(
+    <ChargebacksPage rows={rows} targets={targets} suppliers={(supRows.results ?? []).map((r: any) => String(r.supplier))} months={months} fy={fy} fyChoices={fyChoices}
+      supplierCost={supplierCost} saved={c.req.query("saved") === "1"} error={c.req.query("err") ?? null} />,
+  );
+});
+
+app.post("/app/costs/chargebacks/add", async (c) => {
+  const b = await c.req.parseBody();
+  const fy = cbFy(String(b.fy));
+  const supplier = String(b.supplier ?? "").trim();
+  const projectId = String(b.project_id ?? "");
+  const from = String(b.from ?? "").trim();
+  const to = String(b.to ?? "").trim();
+  const back = (err: string) => c.redirect(`/app/costs/chargebacks?fy=${fy}&err=${encodeURIComponent(err)}`);
+  if (!supplier || !projectId) return back("Pick a supplier and a client/project.");
+  if (!isPeriod(from) || (to && !isPeriod(to)) || (to && to < from)) return back("From / To must be YYYY-MM, with To on or after From.");
+  await saveChargeback(c.env.DB, { id: null, supplier, projectId, defaultC: randsToCents(String(b.default ?? "0")), startPeriod: from, endPeriod: to || null, note: String(b.note ?? "").trim() || null, active: true }, (await getActor(c)) ?? "");
+  return c.redirect(`/app/costs/chargebacks?fy=${fy}&saved=1`);
+});
+
+app.post("/app/costs/chargebacks/save", async (c) => {
+  const b = await c.req.parseBody();
+  const fy = cbFy(String(b.fy));
+  const actor = (await getActor(c)) ?? "";
+  for (const cb of await listChargebacks(c.env.DB)) {
+    if (typeof b[`d_${cb.id}`] !== "string") continue; // row not in this submit
+    const defaultC = randsToCents(String(b[`d_${cb.id}`]).trim() || "0");
+    const fromRaw = String(b[`from_${cb.id}`] ?? "").trim();
+    const toRaw = String(b[`to_${cb.id}`] ?? "").trim();
+    const startPeriod = isPeriod(fromRaw) ? fromRaw : cb.startPeriod;
+    const endPeriod = toRaw === "" ? null : isPeriod(toRaw) && toRaw >= startPeriod ? toRaw : cb.endPeriod;
+    const active = b[`act_${cb.id}`] != null;
+    if (defaultC !== cb.defaultC || startPeriod !== cb.startPeriod || endPeriod !== cb.endPeriod || active !== cb.active) {
+      await saveChargeback(c.env.DB, { ...cb, defaultC, startPeriod, endPeriod, active }, actor);
+    }
+    for (const [k, v] of Object.entries(b)) {
+      const pre = `m_${cb.id}_`;
+      if (!k.startsWith(pre) || typeof v !== "string") continue;
+      const period = k.slice(pre.length);
+      if (!isPeriod(period)) continue;
+      const t = v.trim();
+      // Blank, or typed equal to the default, means "use the default".
+      const amt = t === "" ? null : randsToCents(t);
+      const next = amt == null || amt === defaultC ? null : amt;
+      if ((cb.overrides[period] ?? null) !== next) await setChargebackMonth(c.env.DB, cb.id, period, next);
+    }
+  }
+  return c.redirect(`/app/costs/chargebacks?fy=${fy}&saved=1`);
+});
+
+app.post("/app/costs/chargebacks/delete", async (c) => {
+  const b = await c.req.parseBody();
+  const id = String(b.id ?? "");
+  if (id) await deleteChargeback(c.env.DB, id, (await getActor(c)) ?? "");
+  return c.redirect(`/app/costs/chargebacks?fy=${cbFy(String(b.fy))}&saved=1`);
 });
 
 app.get("/app/costs/rules", async (c) => {

@@ -259,7 +259,7 @@ export async function loadPeriodInputs(db: D1Database, periods: string[]): Promi
   const marks = sorted.map(() => "?").join(",");
   const q = async (sql: string, ...binds: unknown[]): Promise<any[]> => ((await db.prepare(sql).bind(...binds).all()).results ?? []) as any[];
 
-  const [periodRows, clientRows, projectRows, categoryRows, revenueRows, costRows, splitRows2, ruleRows, splitRows, allocationRows, budgetRows, shareRows, staffRows, payrollRows, payrollCountRows] = await Promise.all([
+  const [periodRows, clientRows, projectRows, categoryRows, revenueRows, costRows, splitRows2, ruleRows, splitRows, allocationRows, budgetRows, shareRows, staffRows, payrollRows, payrollCountRows, cbRows, cbMonthRows] = await Promise.all([
     q(`SELECT period, overhead_basis FROM billing_periods WHERE period IN (${marks})`, ...sorted),
     q("SELECT id, name, short_name, is_general, sort_order, active FROM clients WHERE active = 1 ORDER BY sort_order, name"),
     q("SELECT id, client_id, name, code, is_default, billing_type, contract_value_c, start_period, end_period, status FROM projects ORDER BY name"),
@@ -275,6 +275,8 @@ export async function loadPeriodInputs(db: D1Database, periods: string[]): Promi
     q("SELECT id, name, default_target, loading_pct, ctc, status, inactive_date FROM employees ORDER BY sort_order, name"),
     q(`SELECT employee_id, period, gross, paye FROM payroll_entries WHERE period IN (${marks})`, ...sorted),
     q("SELECT period, COUNT(*) AS n FROM payroll_entries GROUP BY period"),
+    q("SELECT id, supplier, project_id, default_c, start_period, end_period FROM overhead_chargebacks WHERE active = 1"),
+    q(`SELECT chargeback_id, period, amount_c FROM overhead_chargeback_months WHERE period IN (${marks})`, ...sorted),
   ]);
 
   const clients = clientRows.map(mapClient);
@@ -339,8 +341,20 @@ export async function loadPeriodInputs(db: D1Database, periods: string[]): Promi
     return onPayroll ? Math.round(Number(r.ctc) * 100) : null;
   };
 
+  const cbOverride = new Map<string, number>(cbMonthRows.map((r: any) => [`${r.chargeback_id}|${r.period}`, Number(r.amount_c)]));
+  const chargebacksFor = (period: string) =>
+    cbRows
+      .filter((r: any) => String(r.start_period) <= period && (r.end_period == null || period <= String(r.end_period)))
+      .map((r: any) => ({
+        id: String(r.id),
+        supplier: String(r.supplier),
+        projectId: String(r.project_id),
+        amountC: cbOverride.get(`${r.id}|${period}`) ?? Number(r.default_c),
+      }));
+
   for (const period of sorted) {
     out.set(period, {
+      chargebacks: chargebacksFor(period),
       period,
       overheadBasis: basisOf.get(period) ?? "revenue",
       fixedShares: sharesBy.get(period) ?? [],
@@ -1454,4 +1468,85 @@ export async function listAudit(db: D1Database, limit = 100): Promise<AuditRow[]
     beforeJson: r.before_json ?? null,
     afterJson: r.after_json ?? null,
   }));
+}
+
+// ---------------------------------------------------------------------------
+// Overhead charge-backs
+// ---------------------------------------------------------------------------
+
+export type ChargebackRow = {
+  id: string;
+  supplier: string;
+  projectId: string;
+  defaultC: number;
+  startPeriod: string;
+  endPeriod: string | null;
+  note: string | null;
+  active: boolean;
+  overrides: Record<string, number>; // period -> cents
+};
+
+export async function listChargebacks(db: D1Database): Promise<ChargebackRow[]> {
+  const [rows, months] = await Promise.all([
+    db.prepare("SELECT id, supplier, project_id, default_c, start_period, end_period, note, active FROM overhead_chargebacks ORDER BY active DESC, supplier").all<any>(),
+    db.prepare("SELECT chargeback_id, period, amount_c FROM overhead_chargeback_months").all<any>(),
+  ]);
+  const ov = new Map<string, Record<string, number>>();
+  for (const m of months.results ?? []) {
+    const o = ov.get(String(m.chargeback_id)) ?? {};
+    o[String(m.period)] = Number(m.amount_c);
+    ov.set(String(m.chargeback_id), o);
+  }
+  return (rows.results ?? []).map((r) => ({
+    id: String(r.id),
+    supplier: String(r.supplier),
+    projectId: String(r.project_id),
+    defaultC: Number(r.default_c),
+    startPeriod: String(r.start_period),
+    endPeriod: r.end_period ?? null,
+    note: r.note ?? null,
+    active: !!r.active,
+    overrides: ov.get(String(r.id)) ?? {},
+  }));
+}
+
+export async function saveChargeback(
+  db: D1Database,
+  cb: { id: string | null; supplier: string; projectId: string; defaultC: number; startPeriod: string; endPeriod: string | null; note: string | null; active: boolean },
+  actor: string,
+): Promise<string> {
+  const id = cb.id ?? uuid();
+  const before = cb.id ? await db.prepare("SELECT * FROM overhead_chargebacks WHERE id = ?").bind(cb.id).first<any>() : null;
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO overhead_chargebacks (id, supplier, project_id, default_c, start_period, end_period, note, active)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT(id) DO UPDATE SET supplier=?2, project_id=?3, default_c=?4, start_period=?5, end_period=?6, note=?7, active=?8, updated_at=datetime('now')`,
+      )
+      .bind(id, cb.supplier, cb.projectId, cb.defaultC, cb.startPeriod, cb.endPeriod, cb.note, cb.active ? 1 : 0),
+    auditStmt(db, actor, "overhead_chargeback", id, before ? "update" : "create", before, cb),
+  ]);
+  return id;
+}
+
+/** Set (amountC) or clear (null = back to the default) one month's override. */
+export async function setChargebackMonth(db: D1Database, id: string, period: string, amountC: number | null): Promise<void> {
+  if (amountC == null) {
+    await db.prepare("DELETE FROM overhead_chargeback_months WHERE chargeback_id = ? AND period = ?").bind(id, period).run();
+  } else {
+    await db
+      .prepare("INSERT INTO overhead_chargeback_months (chargeback_id, period, amount_c) VALUES (?, ?, ?) ON CONFLICT(chargeback_id, period) DO UPDATE SET amount_c = excluded.amount_c")
+      .bind(id, period, amountC)
+      .run();
+  }
+}
+
+export async function deleteChargeback(db: D1Database, id: string, actor: string): Promise<void> {
+  const before = await db.prepare("SELECT * FROM overhead_chargebacks WHERE id = ?").bind(id).first<any>();
+  await db.batch([
+    db.prepare("DELETE FROM overhead_chargeback_months WHERE chargeback_id = ?").bind(id),
+    db.prepare("DELETE FROM overhead_chargebacks WHERE id = ?").bind(id),
+    auditStmt(db, actor, "overhead_chargeback", id, "delete", before, null),
+  ]);
 }

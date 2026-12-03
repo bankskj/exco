@@ -144,7 +144,12 @@ export type PeriodInput = {
   costSplits: CostSplit[]; // for this period's cost lines
   rules: CostRule[]; // active rules, splits included
   budgets: ProjectBudget[]; // this period only
+  /** Overhead charge-backs resolved for this period (override or default). */
+  chargebacks?: OverheadChargeback[];
 };
+
+/** A fixed monthly amount moved from the Shared Overhead pool to one project's direct cost. */
+export type OverheadChargeback = { id: string; supplier: string; projectId: string; amountC: number };
 
 // ---------------------------------------------------------------------------
 // Result
@@ -217,6 +222,7 @@ export type PeriodResult = {
   clients: ClientResult[]; // all 12, report order
   poolC: number; // Shared Overhead pool
   poolPeopleC: number; // of which staff time allocated to overhead (the rest is direct cost)
+  chargebackC: number; // charged back from the pool to clients' direct cost (already out of poolC)
   excludedC: number; // excluded cost total (reported, never allocated)
   excludedRevenueC: number; // excluded revenue total
   totals: {

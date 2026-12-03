@@ -274,6 +274,9 @@ export const ClientsSummaryPage: FC<ClientsSummaryPageProps> = ({
                             <td style="text-align:left">
                               <span style="font-weight:600">Overheads</span>
                               <span class="badge manual" style="margin-left:8px">reference</span>
+                              <div class="cellhint">
+                                <a href="/app/costs/chargebacks">{result.chargebackC ? `${R(result.chargebackC)} charged back to clients →` : "Charge costs back to clients →"}</a>
+                              </div>
                             </td>
                             <td class="num">{R(0)}</td>
                             <td class="num">{R(result.poolPeopleC)}</td>

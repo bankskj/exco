@@ -611,3 +611,22 @@ describe("computePeriod — acceptance", () => {
     expect(r.reconciliation.ok).toBe(true);
   });
 });
+
+describe("overhead charge-backs", () => {
+  it("moves a fixed monthly amount from the pool to the client's direct cost", () => {
+    const before = computePeriod(baseInput());
+    const r = computePeriod(baseInput({ chargebacks: [{ id: "cb1", supplier: "Property Co", projectId: "pr-axiomatic", amountC: 500_000 }] }));
+    expect(r.chargebackC).toBe(500_000);
+    expect(r.poolC).toBe(before.poolC - 500_000);
+    expect(cl(r, "cl-axiomatic").directC).toBe(cl(before, "cl-axiomatic").directC + 500_000);
+    // Nothing is lost: cost in still equals cost allocated.
+    expect(r.reconciliation.costAllocatedC).toBe(r.reconciliation.costInC);
+  });
+
+  it("ignores a charge-back to a project that no longer exists", () => {
+    const before = computePeriod(baseInput());
+    const r = computePeriod(baseInput({ chargebacks: [{ id: "cb1", supplier: "X", projectId: "pr-gone", amountC: 500_000 }] }));
+    expect(r.chargebackC).toBe(0);
+    expect(r.poolC).toBe(before.poolC);
+  });
+});
