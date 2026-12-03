@@ -2260,24 +2260,24 @@ type GridSource = {
   contributionC: number; overheadC: number; carryC?: number; netC: number;
 };
 /** Fully expanded tracker grid (every breakdown row × months + FY total) as CSV lines. */
-function trackerGridCsv(title: string, months: string[], per: (GridSource | null)[], esc: (v: unknown) => string, R2: (c: number) => string): string[] {
+function trackerGridCsv(title: string, months: string[], per: (GridSource | null)[], esc: (v: unknown) => string, R2: (c: number) => string, detail = true): string[] {
   const out: string[] = [esc(title), ["row", ...months, "FY total"].join(",")];
   const cell = (v: number | null) => (v == null ? "" : R2(v));
   const gridRow = (lbl: string, vals: (number | null)[]) =>
     out.push([esc(lbl), ...vals.map(cell), R2(vals.reduce<number>((t, v) => t + (v ?? 0), 0))].join(","));
   const uniq = <T,>(xs: T[]) => [...new Set(xs)];
   gridRow("Revenue", per.map((r) => r?.revenueC ?? null));
-  for (const g of uniq(per.flatMap((r) => r?.revenueByGroup.map((x) => x.group) ?? [])))
+  if (detail) for (const g of uniq(per.flatMap((r) => r?.revenueByGroup.map((x) => x.group) ?? [])))
     gridRow(`  Revenue · ${g}`, per.map((r) => (r ? r.revenueByGroup.find((x) => x.group === g)?.amountC ?? 0 : null)));
   gridRow("People", per.map((r) => r?.peopleC ?? null));
   const staff = new Map<string, string>();
   for (const r of per) for (const sp of r?.peopleByStaff ?? []) staff.set(sp.employeeId, sp.name);
-  for (const [eid, name] of staff)
+  if (detail) for (const [eid, name] of staff)
     gridRow(`  People · ${name}`, per.map((r) => (r ? r.peopleByStaff.filter((x) => x.employeeId === eid).reduce((t, x) => t + x.amountC, 0) : null)));
   gridRow("Direct", per.map((r) => r?.directC ?? null));
-  for (const g of uniq(per.flatMap((r) => r?.directByGroup.map((x) => x.group) ?? [])))
+  if (detail) for (const g of uniq(per.flatMap((r) => r?.directByGroup.map((x) => x.group) ?? [])))
     gridRow(`  Direct · ${g}`, per.map((r) => (r ? r.directByGroup.find((x) => x.group === g)?.amountC ?? 0 : null)));
-  for (const sup of uniq(per.flatMap((r) => r?.directBySupplier.map((x) => x.supplier) ?? [])))
+  if (detail) for (const sup of uniq(per.flatMap((r) => r?.directBySupplier.map((x) => x.supplier) ?? [])))
     gridRow(`  Direct supplier · ${sup}`, per.map((r) => (r ? r.directBySupplier.find((x) => x.supplier === sup)?.amountC ?? 0 : null)));
   gridRow("Balance", per.map((r) => r?.contributionC ?? null));
   gridRow("Overhead recovery", per.map((r) => r?.overheadC ?? null));
@@ -2818,8 +2818,9 @@ app.get("/app/clients/export.csv", async (c) => {
     const fyMonths = rangeInclusive(`${fy - 1}-03`, `${fy}-02`);
     const fyRes = await computeBillingMonths(db, fyMonths);
     const per = fyMonths.map((m) => fyRes.get(m)?.clients.find((x) => x.clientId === id)?.projects.find((p) => p.projectId === pid) ?? null);
-    const out = trackerGridCsv(`${project?.clientName ?? id} · ${project?.name ?? pid} — ${fyLabel(fy)} (amounts excl VAT)`, fyMonths, per, esc, R2);
-    appendLineItemsCsv(out, await clientLineItems(db, fyMonths, id, fyRes, pid), esc, R2);
+    const detail = c.req.query("lines") !== "totals";
+    const out = trackerGridCsv(`${project?.clientName ?? id} · ${project?.name ?? pid} — ${fyLabel(fy)} (amounts excl VAT)`, fyMonths, per, esc, R2, detail);
+    if (detail) appendLineItemsCsv(out, await clientLineItems(db, fyMonths, id, fyRes, pid), esc, R2);
     return csvResponse(c, `project-${(project?.name ?? pid).replace(/[^A-Za-z0-9]+/g, "-")}-${fyLabel(fy)}.csv`, out.join("\n"));
   }
   if (view === "client") {
@@ -2829,8 +2830,9 @@ app.get("/app/clients/export.csv", async (c) => {
     const fyMonths = rangeInclusive(`${fy - 1}-03`, `${fy}-02`);
     const fyRes = await computeBillingMonths(db, fyMonths);
     const per = fyMonths.map((m) => fyRes.get(m)?.clients.find((x) => x.clientId === id) ?? null);
-    const out = trackerGridCsv(`${client?.name ?? id} — ${fyLabel(fy)} tracker (amounts excl VAT)`, fyMonths, per, esc, R2);
-    appendLineItemsCsv(out, await clientLineItems(db, fyMonths, id, fyRes), esc, R2);
+    const detail = c.req.query("lines") !== "totals";
+    const out = trackerGridCsv(`${client?.name ?? id} — ${fyLabel(fy)} tracker (amounts excl VAT)`, fyMonths, per, esc, R2, detail);
+    if (detail) appendLineItemsCsv(out, await clientLineItems(db, fyMonths, id, fyRes), esc, R2);
     return csvResponse(c, `client-${(client?.name ?? id).replace(/[^A-Za-z0-9]+/g, "-")}-${fyLabel(fy)}.csv`, out.join("\n"));
 
   }
@@ -2882,10 +2884,12 @@ app.get("/app/clients/:id", async (c) => {
   const fyTotal = perMonth.reduce(aggAdd, EMPTY_AGG);
   const projects = (await listBillingProjects(db)).filter((p) => p.clientId === id && p.status === "open");
   const full = c.req.query("full") === "1";
-  const items = full ? await clientLineItems(db, months, id, resMap) : undefined;
+  const lines = c.req.query("lines") === "totals" ? "totals" : "all";
+  const items = full && lines === "all" ? await clientLineItems(db, months, id, resMap) : undefined;
   return c.html(
     <ClientTrackerPage
       full={full}
+      lines={lines}
       items={items}
       client={{ id: client.id, name: client.name, isGeneral: client.isGeneral }}
       months={months}
@@ -2920,10 +2924,12 @@ app.get("/app/clients/:id/projects/:pid", async (c) => {
   let invoicedToDateC = 0;
   for (const res of resMap.values()) invoicedToDateC += res.clients.find((x) => x.clientId === id)?.projects.find((p) => p.projectId === pid)?.revenueC ?? 0;
   const full = c.req.query("full") === "1";
-  const items = full ? await clientLineItems(db, months, id, resMap, pid) : undefined;
+  const lines = c.req.query("lines") === "totals" ? "totals" : "all";
+  const items = full && lines === "all" ? await clientLineItems(db, months, id, resMap, pid) : undefined;
   return c.html(
     <ProjectViewPage
       full={full}
+      lines={lines}
       items={items}
       expand={c.req.query("expand") ?? null}
       client={{ id: client.id, name: client.name }}

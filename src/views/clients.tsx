@@ -658,6 +658,30 @@ export type TrackerAggregate = {
   budgetCostC: number | null;
 };
 
+/**
+ * Export controls for the client tracker and project view: a Lines choice
+ * (totals only / all lines) that both the PDF and the CSV follow.
+ */
+const TrackerExports: FC<{ full?: boolean; lines?: "all" | "totals"; showOverhead: boolean; showCarry: boolean; csv: string }> = ({ full, lines, showOverhead, showCarry, csv }) => {
+  if (full) return <ExportPdfButton label="Print / save PDF" />;
+  const tq = `oh=${showOverhead ? 1 : 0}&cy=${showCarry ? 1 : 0}`;
+  const pdf = { all: `?full=1&${tq}`, totals: `?full=1&lines=totals&${tq}` };
+  const csvs = { all: csv, totals: `${csv}&lines=totals` };
+  const start = lines === "totals" ? "totals" : "all";
+  return (
+    <div class="row noprint" style="gap:6px;align-items:center">
+      <select title="What the PDF and CSV include" style="width:auto;padding:5px 8px;font-size:12px"
+        data-pdf-totals={pdf.totals} data-pdf-all={pdf.all} data-csv-totals={csvs.totals} data-csv-all={csvs.all}
+        onchange="var s=this,v=s.value,r=s.parentNode;r.querySelector('.xpdf').href=s.getAttribute('data-pdf-'+v);r.querySelector('.xcsv').href=s.getAttribute('data-csv-'+v);">
+        <option value="all" selected={start === "all"}>All lines</option>
+        <option value="totals" selected={start === "totals"}>Totals only</option>
+      </select>
+      <a class="btn btn-sm xpdf" target="_blank" href={pdf[start]}>⤓ Export PDF</a>
+      <a class="btn btn-sm xcsv" href={csvs[start]}>⤓ CSV</a>
+    </div>
+  );
+};
+
 export type ClientTrackerPageProps = {
   client: { id: string; name: string; isGeneral: boolean };
   /** The FY months, Mar..Feb. */
@@ -675,6 +699,8 @@ export type ClientTrackerPageProps = {
   showCarry: boolean;
   /** Full export mode: every row expanded + line-item appendix, auto-prints. */
   full?: boolean;
+  /** Export detail: every breakdown line (default) or totals only. */
+  lines?: "all" | "totals";
   items?: TrackerLineItems;
 };
 
@@ -844,9 +870,10 @@ export const ClientTrackerPage: FC<ClientTrackerPageProps> = ({
   showOverhead,
   showCarry,
   full,
+  lines,
   items,
 }) => {
-  const isExp = (k: string) => full || expand === k;
+  const isExp = (k: string) => (full && lines !== "totals") || expand === k;
   const adjNet = (a: TrackerAggregate): number => a.contributionC - (showOverhead ? a.overheadC : 0) - (showCarry ? a.carryC : 0);
   const netLabel = showOverhead && showCarry ? "Net" : `Net (excl ${[!showOverhead ? "overhead" : null, !showCarry ? "carry" : null].filter(Boolean).join(" & ")})`;
   const cols = buildCols(months);
@@ -948,12 +975,7 @@ export const ClientTrackerPage: FC<ClientTrackerPageProps> = ({
           </div>
           <div class="row" style="gap:8px;margin-top:10px;align-items:center">
             <DeductionToggles showOverhead={showOverhead} showCarry={showCarry} />
-            {full ? (
-              <ExportPdfButton label="Print / save PDF" />
-            ) : (
-              <a class="btn btn-sm" target="_blank" href={`?full=1&oh=${showOverhead ? 1 : 0}&cy=${showCarry ? 1 : 0}`}>⤓ Export PDF</a>
-            )}
-            <a class="btn btn-sm" href={`/app/clients/export.csv?view=client&id=${client.id}`}>⤓ CSV</a>
+            <TrackerExports full={full} lines={lines} showOverhead={showOverhead} showCarry={showCarry} csv={`/app/clients/export.csv?view=client&id=${client.id}`} />
           </div>
         </div>
 
@@ -1060,6 +1082,8 @@ export type ProjectViewPageProps = {
   showCarry: boolean;
   /** Full export mode: every row broken down + line-item appendix, auto-prints. */
   full?: boolean;
+  /** Export detail: every breakdown line (default) or totals only. */
+  lines?: "all" | "totals";
   items?: TrackerLineItems;
   /** Open expansion: "revenue" | "people" | "direct" | "suppliers" | null. */
   expand?: string | null;
@@ -1069,8 +1093,8 @@ export type ProjectViewPageProps = {
  * Per-project tracker — same month layout as the client tracker (months + FY
  * total, no quarter columns), plus contract-value and invoiced-to-date KPIs.
  */
-export const ProjectViewPage: FC<ProjectViewPageProps> = ({ client, project, months, perMonth, fyTotal, periodLabel, showOverhead, showCarry, full, items, expand }) => {
-  const isExp = (k: string) => full || expand === k;
+export const ProjectViewPage: FC<ProjectViewPageProps> = ({ client, project, months, perMonth, fyTotal, periodLabel, showOverhead, showCarry, full, lines, items, expand }) => {
+  const isExp = (k: string) => (full && lines !== "totals") || expand === k;
   const tq = `oh=${showOverhead ? 1 : 0}&cy=${showCarry ? 1 : 0}`;
   const adjNet = (a: TrackerAggregate): number => a.contributionC - (showOverhead ? a.overheadC : 0) - (showCarry ? a.carryC : 0);
   const netLabel = showOverhead && showCarry ? "Net" : `Net (excl ${[!showOverhead ? "overhead" : null, !showCarry ? "carry" : null].filter(Boolean).join(" & ")})`;
@@ -1145,12 +1169,7 @@ export const ProjectViewPage: FC<ProjectViewPageProps> = ({ client, project, mon
           </div>
           <div class="row" style="gap:8px;margin-top:10px;align-items:center">
             <DeductionToggles showOverhead={showOverhead} showCarry={showCarry} />
-            {full ? (
-              <ExportPdfButton label="Print / save PDF" />
-            ) : (
-              <a class="btn btn-sm" target="_blank" href={`?full=1&oh=${showOverhead ? 1 : 0}&cy=${showCarry ? 1 : 0}`}>⤓ Export PDF</a>
-            )}
-            <a class="btn btn-sm" href={`/app/clients/export.csv?view=project&id=${client.id}&pid=${project.id}`}>⤓ CSV</a>
+            <TrackerExports full={full} lines={lines} showOverhead={showOverhead} showCarry={showCarry} csv={`/app/clients/export.csv?view=project&id=${client.id}&pid=${project.id}`} />
           </div>
         </div>
 
