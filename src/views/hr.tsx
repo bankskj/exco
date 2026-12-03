@@ -1,6 +1,7 @@
 import type { FC } from "hono/jsx";
 import { Layout, DateField } from "./layout";
-import { type Employee as PayrollEmployee, TYPE_LABEL } from "../data/payroll";
+import { type Employee as PayrollEmployee, type PayrollEntry, TYPE_LABEL } from "../data/payroll";
+import { PayrollYearBreakdown } from "./payroll";
 import { type HrEmployee, type HrNote, type HrDocument, type NoteKind, NOTE_KINDS, KIND_LABEL } from "../data/hr";
 import { hBars } from "../lib/charts";
 import { formatDMY } from "../lib/period";
@@ -97,7 +98,9 @@ export const HrDashboard: FC<{
   payroll: PayrollEmployee[];
   now: Date;
   show: "active" | "left" | "all" | "payend";
-}> = ({ employees, warnings, payroll, now, show }) => {
+  payrollEntries: PayrollEntry[];
+  fy: number | null;
+}> = ({ employees, warnings, payroll, now, show, payrollEntries, fy }) => {
   const active = employees.filter((e) => !e.end_date);
   const left = employees.filter((e) => e.end_date);
 
@@ -215,6 +218,8 @@ export const HrDashboard: FC<{
             <div><button class="btn btn-primary" type="submit">Add</button></div>
           </form>
         </div>
+        <PayrollYearBreakdown employees={payroll} entries={payrollEntries} fy={fy}
+          hrefFor={(y) => `/app/hr?fy=${y}${show !== "active" ? `&show=${show}` : ""}`} />
       </div>
     </Layout>
   );

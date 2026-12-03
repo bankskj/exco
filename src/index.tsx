@@ -1097,10 +1097,12 @@ app.get("/app/accounts/export.csv", async (c) => {
 // ---------- HR ----------
 
 app.get("/app/hr", async (c) => {
-  const [employees, warnings, payroll] = await Promise.all([listHrEmployees(c.env.DB), warningCounts(c.env.DB), listEmployees(c.env.DB)]);
+  const [employees, warnings, payroll, payrollEntries] = await Promise.all([listHrEmployees(c.env.DB), warningCounts(c.env.DB), listEmployees(c.env.DB), listPayrollEntries(c.env.DB)]);
   const showRaw = c.req.query("show");
   const show = showRaw === "left" || showRaw === "all" || showRaw === "payend" ? showRaw : "active";
-  return c.html(<HrDashboard employees={employees} warnings={warnings} payroll={payroll} now={new Date()} show={show} />);
+  const fyQ = Number(c.req.query("fy"));
+  const fy = Number.isInteger(fyQ) && fyQ > 2000 && fyQ < 2100 ? fyQ : null;
+  return c.html(<HrDashboard employees={employees} warnings={warnings} payroll={payroll} now={new Date()} show={show} payrollEntries={payrollEntries} fy={fy} />);
 });
 
 app.post("/app/hr/employee", async (c) => {

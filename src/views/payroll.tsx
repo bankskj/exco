@@ -195,6 +195,16 @@ const FyTable: FC<{ fy: number; fyChoices: number[]; months: string[]; cells: Fy
   );
 };
 
+/** Self-contained year breakdown for pages outside the payroll section. */
+export const PayrollYearBreakdown: FC<{ employees: Employee[]; entries: PayrollEntry[]; fy: number | null; hrefFor: (fy: number) => string }> = ({ employees, entries, fy, hrefFor }) => {
+  const report = buildPayrollReport(employees, entries);
+  const lastCaptured = lastCapturedPeriod(employees, entries);
+  const year = fy ?? fiscalYearOf(lastCaptured || new Date().toISOString().slice(0, 7));
+  const t = buildFyTable(employees, report, year, lastCaptured);
+  const choices = [...new Set([...fyOptions(report), year])].sort((a, b) => a - b);
+  return <FyTable fy={year} fyChoices={choices} months={t.months} cells={t.cells} hrefFor={hrefFor} />;
+};
+
 const Kpi: FC<{ label: string; value: string; sub?: string; tone?: string }> = ({ label, value, sub, tone }) => (
   <div class="kpi">
     <div class="k-label">{label}</div>
