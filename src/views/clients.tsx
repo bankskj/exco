@@ -123,6 +123,7 @@ export const ClientsSummaryPage: FC<ClientsSummaryPageProps> = ({
     const rev = byAmt(c.revenueByGroup);
     const ppl = byAmt(c.peopleByStaff);
     const dir = byAmt(c.directByGroup);
+    const sup = byAmt(c.directBySupplier);
     return (
       <>
         {rev.length ? head("Revenue by group") : null}
@@ -131,6 +132,8 @@ export const ClientsSummaryPage: FC<ClientsSummaryPageProps> = ({
         {ppl.map((sp) => line(sp.name, 1, sp.amountC, sp.estimated ? "estimated" : null))}
         {dir.length ? head("Direct by report group") : null}
         {dir.map((g) => line(g.group, 2, g.amountC))}
+        {sup.length ? head("Direct by supplier — same total, split by who was paid") : null}
+        {sup.map((x) => line(x.supplier, 2, x.amountC))}
         {!rev.length && !ppl.length && !dir.length ? (
           <tr><td style="text-align:left;padding-left:30px" class="muted" colspan={4 + tailCols}>Nothing in {periodLabel}.</td></tr>
         ) : null}
