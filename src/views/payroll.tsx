@@ -278,7 +278,13 @@ export const PayrollReportPage: FC<{
   // ahead of it isn't a real month of pay.
   const trend = report.periods
     .filter((p) => !lastCaptured || p <= lastCaptured)
-    .map((p) => ({ label: shortLabel(p), value: report.monthly.get(p)!.nett }));
+    .map((p) => ({ label: shortLabel(p), value: report.monthly.get(p)!.gross }));
+  // Quarterly gross for the selected FY (planned months included, like the year breakdown).
+  const quarters = [0, 1, 2, 3].map((q) => {
+    const cs = fyTable.cells.slice(q * 3, q * 3 + 3);
+    const ms = fyTable.months.slice(q * 3, q * 3 + 3);
+    return { label: `Q${q + 1} · ${shortLabel(ms[0]).split(" ")[0]}–${shortLabel(ms[2]).split(" ")[0]}`, value: cs.reduce((t, c) => t + c.gross, 0), planned: cs.some((c) => c.planned) };
+  });
   const momNett = report.latestTot.nett - report.prevTot.nett;
   const active = employees.filter((e) => e.status === "active").length;
 
@@ -349,16 +355,17 @@ export const PayrollReportPage: FC<{
 
         <div class="grid section-block" style="grid-template-columns: 1.6fr 1fr; gap:18px">
           <div class="card">
-            <h3>Monthly nett cost</h3>
+            <h3>Monthly gross cost</h3>
             <div dangerouslySetInnerHTML={{ __html: lineChart(trend, { color: "#4f8cff" }) }} />
           </div>
           <div class="card">
-            <h3>Nett by mentor — {report.latest ? label(report.latest) : "—"}</h3>
-            {report.byMentor.length ? (
-              <div dangerouslySetInnerHTML={{ __html: hBars(report.byMentor, { color: "#6ee7b7" }) }} />
-            ) : (
-              <p class="muted">No data for the latest month.</p>
-            )}
+            <h3>Gross by quarter — {fyLabel(fy)}</h3>
+            <div dangerouslySetInnerHTML={{ __html: hBars(quarters.map((q) => ({ label: q.label, value: q.value })), { color: "#6ee7b7" }) }} />
+            {quarters.some((q) => q.planned) ? (
+              <p class="muted" style="font-size:11px;margin:6px 0 0">
+                {quarters.filter((q) => q.planned).map((q) => q.label.split(" ·")[0]).join(", ")} include planned months from Staff setup CTC.
+              </p>
+            ) : null}
           </div>
         </div>
       </div>
