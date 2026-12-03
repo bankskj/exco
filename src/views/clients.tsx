@@ -8,7 +8,7 @@ import { label, shortLabel, fiscalYearOf, fyLabel } from "../lib/period";
 const R = (c: number) => formatZAR(Math.round(c / 100));
 const pct1 = (p: number | null): string => (p == null ? "—" : `${p.toFixed(1)}%`);
 const netPctOf = (netC: number, revenueC: number): number | null =>
-  revenueC !== 0 ? Math.round((netC / revenueC) * 1000) / 10 : null;
+  revenueC > 0 ? Math.round((netC / revenueC) * 1000) / 10 : null;
 
 // ---------------------------------------------------------------------------
 // Shared period filter
@@ -304,7 +304,7 @@ export const ClientsSummaryPage: FC<ClientsSummaryPageProps> = ({
                           {showCarry ? <td class={`num ${c.carryC < 0 ? "muted" : ""}`}>{c.carryC === 0 ? <span class="muted">—</span> : R(c.carryC)}</td> : null}
                           {(() => {
                             const n = adjNet(c);
-                            const p = c.revenueC !== 0 ? (n / c.revenueC) * 100 : null;
+                            const p = c.revenueC > 0 ? (n / c.revenueC) * 100 : null;
                             return (
                               <>
                                 <td class={`num ${n < 0 ? "neg" : ""}`}>{R(n)}</td>

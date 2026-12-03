@@ -2315,7 +2315,7 @@ const mergeSupplierAmounts = (lists: SupplierAmount[][]): SupplierAmount[] => {
   return [...m].map(([supplier, amountC]) => ({ supplier, amountC })).sort((a, b) => b.amountC - a.amountC);
 };
 const addBudget = (a: number | null, b: number | null): number | null => (a === null && b === null ? null : (a ?? 0) + (b ?? 0));
-const pctOf = (num: number, den: number): number | null => (den !== 0 ? (num / den) * 100 : null);
+const pctOf = (num: number, den: number): number | null => (den > 0 ? (num / den) * 100 : null);
 
 function mergeProjectResults(parts: ProjectResult[]): ProjectResult {
   const f = parts[0];

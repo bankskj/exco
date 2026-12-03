@@ -621,11 +621,11 @@ export function computePeriod(input: PeriodInput, trace?: LineTrace): PeriodResu
       directByGroup: sortedGroups(directByGroup),
       directBySupplier: sortedSuppliers(directBySupplier),
       contributionC,
-      contributionPct: revenueC !== 0 ? (contributionC / revenueC) * 100 : null,
+      contributionPct: revenueC > 0 ? (contributionC / revenueC) * 100 : null,
       overheadC,
       carryC: 0,
       netC,
-      netPct: revenueC !== 0 ? (netC / revenueC) * 100 : null,
+      netPct: revenueC > 0 ? (netC / revenueC) * 100 : null,
       budgetRevenueC: hasBudget ? budgetRevenueC : null,
       budgetCostC: hasBudget ? budgetCostC : null,
       projects: projectResults,
@@ -651,7 +651,7 @@ export function computePeriod(input: PeriodInput, trace?: LineTrace): PeriodResu
       if (share === 0) return;
       c.carryC = share;
       c.netC -= share;
-      c.netPct = c.revenueC !== 0 ? (c.netC / c.revenueC) * 100 : null;
+      c.netPct = c.revenueC > 0 ? (c.netC / c.revenueC) * 100 : null;
       const pw = c.projects.map((p) => Math.max(0, p.revenueC));
       if (pw.some((x) => x > 0)) {
         const ps = largestRemainder(share, pw);
@@ -674,7 +674,7 @@ export function computePeriod(input: PeriodInput, trace?: LineTrace): PeriodResu
     }
     generalResult.carryC = -carriedLossC;
     generalResult.netC = 0;
-    generalResult.netPct = generalResult.revenueC !== 0 ? 0 : null;
+    generalResult.netPct = generalResult.revenueC > 0 ? 0 : null;
   }
 
   const totals = { revenueC: 0, peopleC: 0, directC: 0, contributionC: 0, overheadC: 0, carryC: 0, netC: 0 };
