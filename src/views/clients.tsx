@@ -221,8 +221,10 @@ export const ClientsSummaryPage: FC<ClientsSummaryPageProps> = ({
               />
               <Kpi label="Overhead pool" value={R(result.poolC)} sub={`recovered on ${result.overheadBasis.replace("_", " ")}`} />
               {(() => {
-                const t = adjNet({ contributionC: result.totals.contributionC, overheadC: result.totals.overheadC, carryC: result.totals.carryC });
-                return <Kpi label={netLabel} value={R(t)} tone={t < 0 ? "neg" : "pos"} />;
+                // Company result for the period: Balance less the whole overhead
+                // pool, whatever the toggles (carry nets to zero across clients).
+                const t = result.totals.contributionC - result.poolC;
+                return <Kpi label="Net after overhead" value={R(t)} tone={t < 0 ? "neg" : "pos"} sub="balance − overhead pool" />;
               })()}
             </div>
 
