@@ -3304,11 +3304,12 @@ app.get("/app/costs/chargebacks", async (c) => {
     listChargebacks(db),
     billingTargetOptions(db),
     // Suppliers only: anyone matched to a person on the register, or paid on a
-    // staff / contractor / director account, is people cost, not overhead.
+    // staff / contractor / director account, is people cost, not overhead;
+    // household payees (433/434 repairs & maintenance) aren't client costs.
     db.prepare(
       `SELECT supplier FROM cost_lines WHERE supplier IS NOT NULL AND TRIM(supplier) <> ''
        GROUP BY supplier
-       HAVING SUM(CASE WHEN employee_id IS NOT NULL OR gl_code IN ('310','312','316','413','428','435')
+       HAVING SUM(CASE WHEN employee_id IS NOT NULL OR gl_code IN ('310','312','316','413','428','435','433','434')
                          OR gl_code IN (SELECT code FROM gl_categories WHERE treatment = 'people') THEN 1 ELSE 0 END) = 0
        ORDER BY LOWER(supplier) LIMIT 600`,
     ).all<any>(),
