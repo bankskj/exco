@@ -3303,7 +3303,15 @@ app.get("/app/costs/chargebacks", async (c) => {
   const [rows, targets, supRows] = await Promise.all([
     listChargebacks(db),
     billingTargetOptions(db),
-    db.prepare("SELECT supplier, COUNT(*) n FROM cost_lines WHERE supplier IS NOT NULL AND supplier <> '' GROUP BY supplier ORDER BY n DESC LIMIT 400").all<any>(),
+    // Suppliers only: anyone matched to a person on the register, or paid on a
+    // staff / contractor / director account, is people cost, not overhead.
+    db.prepare(
+      `SELECT supplier FROM cost_lines WHERE supplier IS NOT NULL AND TRIM(supplier) <> ''
+       GROUP BY supplier
+       HAVING SUM(CASE WHEN employee_id IS NOT NULL OR gl_code IN ('310','312','316','413','428','435')
+                         OR gl_code IN (SELECT code FROM gl_categories WHERE treatment = 'people') THEN 1 ELSE 0 END) = 0
+       ORDER BY LOWER(supplier) LIMIT 600`,
+    ).all<any>(),
   ]);
   const supplierCost: Record<string, Record<string, number>> = {};
   const names = [...new Set(rows.map((r) => r.supplier.trim().toLowerCase()))];
