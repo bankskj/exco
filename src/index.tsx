@@ -2520,6 +2520,10 @@ app.get("/app/clients", async (c) => {
   const lastSync = await getMeta(c.env.DB, "xero_last_sync");
   return c.html(
     <ClientsSummaryPage
+      open={(() => {
+        const o = String(c.req.query("open") ?? "");
+        return o === "all" ? "all" : o.split(",").filter(Boolean);
+      })()}
       result={result}
       periodKey={pKey}
       periodLabel={periodLabel}

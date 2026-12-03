@@ -66,6 +66,8 @@ export type ClientsSummaryPageProps = {
   /** View toggles (?oh= / ?cy=): include overhead recovery / carry in Net. */
   showOverhead: boolean;
   showCarry: boolean;
+  /** Client ids whose breakdown rows are open (?open=a,b), or "all". */
+  open?: string[] | "all";
 };
 
 const budgetVariance = (c: { netC: number; budgetRevenueC: number | null; budgetCostC: number | null }): number | null =>
@@ -87,9 +89,54 @@ export const ClientsSummaryPage: FC<ClientsSummaryPageProps> = ({
   xeroCheck,
   showOverhead,
   showCarry,
+  open,
 }) => {
   const togQS = `oh=${showOverhead ? 1 : 0}&cy=${showCarry ? 1 : 0}`;
   const base = `/app/clients?p=${periodKey}&${togQS}`;
+  const openIds = open === "all" ? null : new Set(open ?? []);
+  const isOpen = (id: string) => open === "all" || (openIds?.has(id) ?? false);
+  const toggleHref = (id: string) => {
+    const next = new Set(open === "all" ? (result?.clients.map((x) => x.clientId) ?? []) : open ?? []);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next.size ? `${base}&open=${[...next].join(",")}` : base;
+  };
+  const tailCols = 3 + (showOverhead ? 1 : 0) + (showCarry ? 1 : 0) + 2; // Balance, Bal %, [OH], [Carry], Net, Net %, Budget var
+  /** Breakdown sub-rows under one client: each item lands in its own column. */
+  const breakdownRows = (c: ClientResult) => {
+    const line = (label: string, col: 0 | 1 | 2, amountC: number, badge?: string | null) => (
+      <tr style="opacity:.85">
+        <td style="text-align:left;padding-left:30px" class="muted">
+          {label}
+          {badge ? <span class="badge estimate" style="margin-left:6px">{badge}</span> : null}
+        </td>
+        {[0, 1, 2].map((i) => (
+          <td class={`num ${i === col && amountC < 0 ? "neg" : ""}`}>{i === col ? R(amountC) : ""}</td>
+        ))}
+        {Array.from({ length: tailCols }).map(() => <td></td>)}
+      </tr>
+    );
+    const head = (t: string) => (
+      <tr><td style="text-align:left;padding-left:22px;font-size:11px;font-weight:600" class="muted" colspan={4 + tailCols}>{t}</td></tr>
+    );
+    const byAmt = <T extends { amountC: number }>(xs: T[]) => [...xs].filter((x) => x.amountC !== 0).sort((a, b) => Math.abs(b.amountC) - Math.abs(a.amountC));
+    const rev = byAmt(c.revenueByGroup);
+    const ppl = byAmt(c.peopleByStaff);
+    const dir = byAmt(c.directByGroup);
+    return (
+      <>
+        {rev.length ? head("Revenue by group") : null}
+        {rev.map((g) => line(g.group, 0, g.amountC))}
+        {ppl.length ? head("People by staff") : null}
+        {ppl.map((sp) => line(sp.name, 1, sp.amountC, sp.estimated ? "estimated" : null))}
+        {dir.length ? head("Direct by report group") : null}
+        {dir.map((g) => line(g.group, 2, g.amountC))}
+        {!rev.length && !ppl.length && !dir.length ? (
+          <tr><td style="text-align:left;padding-left:30px" class="muted" colspan={4 + tailCols}>Nothing in {periodLabel}.</td></tr>
+        ) : null}
+      </>
+    );
+  };
   const adjNet = (x: { contributionC: number; overheadC: number; carryC: number }): number =>
     x.contributionC - (showOverhead ? x.overheadC : 0) - (showCarry ? x.carryC : 0);
   const netLabel = showOverhead && showCarry ? "Net" : `Net (excl ${[!showOverhead ? "overhead" : null, !showCarry ? "carry" : null].filter(Boolean).join(" & ")})`;
@@ -124,6 +171,9 @@ export const ClientsSummaryPage: FC<ClientsSummaryPageProps> = ({
               <a href={base} class={view === "table" ? "seg active" : "seg"}>Table</a>
               <a href={`${base}&view=grid`} class={view === "grid" ? "seg active" : "seg"}>Month grid</a>
             </div>
+            {view === "table" ? (
+              <a class="btn btn-sm" href={open === "all" ? base : `${base}&open=all`}>{open === "all" ? "Collapse all" : "Expand all"}</a>
+            ) : null}
           </div>
         </div>
 
@@ -212,8 +262,12 @@ export const ClientsSummaryPage: FC<ClientsSummaryPageProps> = ({
                     {result.clients.map((c) => {
                       const bv = budgetVariance(c);
                       return (
+                        <>
                         <tr>
                           <td style="text-align:left">
+                            <a href={toggleHref(c.clientId)} class="noprint" style="display:inline-block;width:16px;font-size:10px;text-decoration:none" title={isOpen(c.clientId) ? "Hide breakdown" : "Show revenue, people and direct breakdown"}>
+                              {isOpen(c.clientId) ? "▲" : "▼"}
+                            </a>
                             <a href={`/app/clients/${c.clientId}?p=${periodKey}`} style="font-weight:600">{c.name}</a>
                             {c.isGeneral ? <span class="badge manual" style="margin-left:8px">general</span> : null}
                           </td>
@@ -236,6 +290,8 @@ export const ClientsSummaryPage: FC<ClientsSummaryPageProps> = ({
                           })()}
                           <td class={`num ${bv != null && bv < 0 ? "neg" : ""}`}>{bv == null ? "—" : R(bv)}</td>
                         </tr>
+                        {isOpen(c.clientId) ? breakdownRows(c) : null}
+                        </>
                       );
                     })}
                     <tr class="total">
