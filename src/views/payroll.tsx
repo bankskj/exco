@@ -172,11 +172,7 @@ const FyTable: FC<{ fy: number; fyChoices: number[]; months: string[]; cells: Fy
         use each person's Staff setup CTC and default PAYE; quarter and FY totals include them.
       </p>
       <div class="tablewrap">
-        <table class="grid fixed" style="min-width:1500px">
-          <colgroup>
-            <col style="width:170px" />
-            {cols.map((c) => <col style={`width:${c.kind === "m" ? 84 : 96}px`} />)}
-          </colgroup>
+        <table class="grid fyt">
           <thead>
             <tr>
               <th style="text-align:left"></th>
@@ -229,6 +225,7 @@ const FyTable: FC<{ fy: number; fyChoices: number[]; months: string[]; cells: Fy
           </tbody>
         </table>
       </div>
+      <style dangerouslySetInnerHTML={{ __html: "table.grid.fyt th, table.grid.fyt td { overflow: visible; text-overflow: clip; white-space: nowrap; padding-left: 10px; padding-right: 10px; } table.grid.fyt td:first-child, table.grid.fyt th:first-child { min-width: 170px; }" }} />
       <script dangerouslySetInnerHTML={{ __html: FYT_SCRIPT }} />
     </div>
   );
@@ -321,8 +318,6 @@ export const PayrollReportPage: FC<{
           <Kpi label="Active headcount" value={String(active)} sub={`${report.headcountPaid} paid in ${report.latest ? label(report.latest) : "—"}`} />
         </div>
 
-        <FyTable fy={fy} fyChoices={fyChoices} months={fyTable.months} cells={fyTable.cells} people={fyTable.people} />
-
         <div class="section-block card">
           <h3>By employee type — {report.latest ? label(report.latest) : "—"}</h3>
           <div class="tablewrap">
@@ -349,6 +344,8 @@ export const PayrollReportPage: FC<{
             </table>
           </div>
         </div>
+
+        <FyTable fy={fy} fyChoices={fyChoices} months={fyTable.months} cells={fyTable.cells} people={fyTable.people} />
 
         <div class="grid section-block" style="grid-template-columns: 1.6fr 1fr; gap:18px">
           <div class="card">
