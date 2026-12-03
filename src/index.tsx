@@ -2314,6 +2314,7 @@ function mergeBillingResults(parts: PeriodResult[]): PeriodResult | null {
     overheadBasis: parts[0].overheadBasis,
     clients: clientOrder.map((id) => mergeClientResults(byClient.get(id)!)),
     poolC: sum((p) => p.poolC),
+    poolPeopleC: sum((p) => p.poolPeopleC),
     excludedC: sum((p) => p.excludedC),
     excludedRevenueC: sum((p) => p.excludedRevenueC),
     totals: {

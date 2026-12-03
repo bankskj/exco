@@ -213,6 +213,7 @@ export function computePeriod(input: PeriodInput): PeriodResult {
   let excludedCatC = 0; // category-excluded whole lines
   let splitExcludedC = 0; // pieces sent to excluded via manual splits
   let poolC = 0;
+  let poolPeopleC = 0; // the part of the pool that is staff time (overhead staff)
   let costInLinesC = 0; // Σ non-category-excluded cost line amounts
 
   const splitsByLine = new Map<string, typeof input.costSplits>();
@@ -385,6 +386,7 @@ export function computePeriod(input: PeriodInput): PeriodResult {
         });
       } else {
         poolC += pieces[i];
+        poolPeopleC += pieces[i];
       }
     }
     if (remainder !== 0) {
@@ -397,6 +399,7 @@ export function computePeriod(input: PeriodInput): PeriodResult {
         });
       } else {
         poolC += remainder;
+        poolPeopleC += remainder;
       }
     }
   }
@@ -654,6 +657,7 @@ export function computePeriod(input: PeriodInput): PeriodResult {
     overheadBasis: input.overheadBasis,
     clients,
     poolC,
+    poolPeopleC,
     excludedC: excludedCatC + splitExcludedC,
     excludedRevenueC,
     totals,

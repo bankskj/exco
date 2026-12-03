@@ -216,6 +216,7 @@ export type PeriodResult = {
   overheadBasis: OverheadBasis;
   clients: ClientResult[]; // all 12, report order
   poolC: number; // Shared Overhead pool
+  poolPeopleC: number; // of which staff time allocated to overhead (the rest is direct cost)
   excludedC: number; // excluded cost total (reported, never allocated)
   excludedRevenueC: number; // excluded revenue total
   totals: {

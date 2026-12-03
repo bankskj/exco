@@ -262,6 +262,46 @@ export const ClientsSummaryPage: FC<ClientsSummaryPageProps> = ({
                       })()}
                       <td></td>
                     </tr>
+                    {result.poolC !== 0 ? (() => {
+                      // Reference only: the shared overhead pool is not a client, so it sits
+                      // below Total. With Overhead on, it is already spread across clients.
+                      const poolDirectC = result.poolC - result.poolPeopleC;
+                      const afterBal = result.totals.contributionC - result.poolC;
+                      const afterNet = adjNet({ contributionC: result.totals.contributionC, overheadC: result.totals.overheadC, carryC: result.totals.carryC }) - (showOverhead ? 0 : result.poolC);
+                      return (
+                        <>
+                          <tr class="muted" title="Shared overhead pool — reference only, not included in Total">
+                            <td style="text-align:left">
+                              <span style="font-weight:600">Overheads</span>
+                              <span class="badge manual" style="margin-left:8px">reference</span>
+                            </td>
+                            <td class="num">{R(0)}</td>
+                            <td class="num">{R(result.poolPeopleC)}</td>
+                            <td class="num">{R(poolDirectC)}</td>
+                            <td class="num neg">{R(-result.poolC)}</td>
+                            <td class="num">—</td>
+                            {showOverhead ? <td class="num" title="Recovered from clients above">({R(result.totals.overheadC)})</td> : null}
+                            {showCarry ? <td class="num">—</td> : null}
+                            <td class={`num ${showOverhead ? "" : "neg"}`}>{showOverhead ? <span title="Already recovered from clients">—</span> : R(-result.poolC)}</td>
+                            <td class="num">—</td>
+                            <td></td>
+                          </tr>
+                          <tr class="total">
+                            <td style="text-align:left">After overheads</td>
+                            <td class="num">{R(result.totals.revenueC)}</td>
+                            <td class="num">{R(result.totals.peopleC + result.poolPeopleC)}</td>
+                            <td class="num">{R(result.totals.directC + poolDirectC)}</td>
+                            <td class={`num ${afterBal < 0 ? "neg" : ""}`}>{R(afterBal)}</td>
+                            <td class="num">{pct1(netPctOf(afterBal, result.totals.revenueC))}</td>
+                            {showOverhead ? <td></td> : null}
+                            {showCarry ? <td></td> : null}
+                            <td class={`num ${afterNet < 0 ? "neg" : ""}`}>{R(afterNet)}</td>
+                            <td class="num">{pct1(netPctOf(afterNet, result.totals.revenueC))}</td>
+                            <td></td>
+                          </tr>
+                        </>
+                      );
+                    })() : null}
                   </tbody>
                 </table>
               </div>
