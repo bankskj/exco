@@ -337,15 +337,18 @@ app.get("/app/payroll", async (c) => {
   const revenueByMonth: Record<string, number> = {};
   // Non-staff overhead (pool less overhead staff time, which payroll gross already holds).
   const overheadByMonth: Record<string, number> = {};
+  const directByMonth: Record<string, number> = {};
   if (revMonths.length) {
     const resMap = await computeBillingMonths(c.env.DB, revMonths);
     for (const [p, r] of resMap) {
       revenueByMonth[p] = r.clients.reduce((t, x) => t + x.revenueC, 0);
       overheadByMonth[p] = r.poolC - r.poolPeopleC;
+      // Client direct cost (suppliers, contractors, charge-backs); staff paid via Xero sit in people, not here.
+      directByMonth[p] = r.clients.reduce((t, x) => t + x.directC, 0);
     }
   }
   return c.html(
-    <PayrollReportPage employees={employees} report={report} fy={fy} fyChoices={fyChoices} fyTable={buildFyTable(employees, report, fy, lastCaptured)} lastCaptured={lastCaptured} revenueByMonth={revenueByMonth} overheadByMonth={overheadByMonth} />,
+    <PayrollReportPage employees={employees} report={report} fy={fy} fyChoices={fyChoices} fyTable={buildFyTable(employees, report, fy, lastCaptured)} lastCaptured={lastCaptured} revenueByMonth={revenueByMonth} overheadByMonth={overheadByMonth} directByMonth={directByMonth} />,
   );
 });
 

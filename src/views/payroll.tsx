@@ -283,7 +283,9 @@ export const PayrollReportPage: FC<{
   revenueByMonth?: Record<string, number>;
   /** Non-staff overhead in cents per month (pool less overhead staff time). */
   overheadByMonth?: Record<string, number>;
-}> = ({ employees, report, fy, fyChoices, fyTable, lastCaptured, revenueByMonth, overheadByMonth }) => {
+  /** Client direct cost in cents per month (non-staff). */
+  directByMonth?: Record<string, number>;
+}> = ({ employees, report, fy, fyChoices, fyTable, lastCaptured, revenueByMonth, overheadByMonth, directByMonth }) => {
   // The trend stops at the last captured month — a lone pre-captured entry
   // ahead of it isn't a real month of pay.
   const trend = report.periods
@@ -390,18 +392,19 @@ export const PayrollReportPage: FC<{
           );
           if (pts.length < 2) return null;
           const svg = pairColumns(
-            pts.map(({ m, c, revC }) => ({ label: shortLabel(m), a: Math.round(revC / 100), b: Math.round(c.gross), b2: Math.round((overheadByMonth?.[m] ?? 0) / 100) })),
-            { aLabel: "Revenue", bLabel: "Payroll gross", b2Label: "Overhead (non-staff)", overlay: { values: pts.map(({ c }) => c.paid), label: "Staff paid" } },
+            pts.map(({ m, c, revC }) => ({ label: shortLabel(m), a: Math.round(revC / 100), b: Math.round(c.gross), b2: Math.round((directByMonth?.[m] ?? 0) / 100), b3: Math.round((overheadByMonth?.[m] ?? 0) / 100) })),
+            { aLabel: "Revenue", bLabel: "Payroll gross", b2Label: "Direct", b2Color: "#f59e6b", b3Label: "Overhead (non-staff)", overlay: { values: pts.map(({ c }) => c.paid), label: "Staff paid" } },
           );
           const rev = pts.reduce((t, p) => t + p.revC / 100, 0);
           const gross = pts.reduce((t, p) => t + p.c.gross, 0);
           const oh = pts.reduce((t, p) => t + (overheadByMonth?.[p.m] ?? 0) / 100, 0);
+          const dir = pts.reduce((t, p) => t + (directByMonth?.[p.m] ?? 0) / 100, 0);
           return (
             <div class="card section-block">
               <h3>Revenue, payroll &amp; staff — {fyLabel(fy)}</h3>
               <div dangerouslySetInnerHTML={{ __html: svg }} />
               <p class="muted" style="font-size:11px;margin:6px 0 0">
-                Revenue from client billing (ties to Xero). Over these {pts.length} months payroll gross is {rev ? Math.round((gross / rev) * 100) : 0}% of revenue, and with non-staff overhead {rev ? Math.round(((gross + oh) / rev) * 100) : 0}%. Overhead excludes overhead staff time (already in payroll); client direct costs are not shown.
+                Revenue from client billing (ties to Xero). Over these {pts.length} months payroll gross is {rev ? Math.round((gross / rev) * 100) : 0}% of revenue, and all costs (payroll + direct + non-staff overhead) are {rev ? Math.round(((gross + dir + oh) / rev) * 100) : 0}%. Staff paid via Xero count as payroll, and overhead excludes overhead staff time, so nobody is counted twice.
               </p>
             </div>
           );
