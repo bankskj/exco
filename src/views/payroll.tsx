@@ -281,7 +281,9 @@ export const PayrollReportPage: FC<{
   lastCaptured: string;
   /** Client-billing revenue in cents per captured FY month (from Mar 2026). */
   revenueByMonth?: Record<string, number>;
-}> = ({ employees, report, fy, fyChoices, fyTable, lastCaptured, revenueByMonth }) => {
+  /** Non-staff overhead in cents per month (pool less overhead staff time). */
+  overheadByMonth?: Record<string, number>;
+}> = ({ employees, report, fy, fyChoices, fyTable, lastCaptured, revenueByMonth, overheadByMonth }) => {
   // The trend stops at the last captured month — a lone pre-captured entry
   // ahead of it isn't a real month of pay.
   const trend = report.periods
@@ -388,17 +390,18 @@ export const PayrollReportPage: FC<{
           );
           if (pts.length < 2) return null;
           const svg = pairColumns(
-            pts.map(({ m, c, revC }) => ({ label: shortLabel(m), a: Math.round(revC / 100), b: Math.round(c.gross) })),
-            { aLabel: "Revenue", bLabel: "Payroll gross", overlay: { values: pts.map(({ c }) => c.paid), label: "Staff paid" } },
+            pts.map(({ m, c, revC }) => ({ label: shortLabel(m), a: Math.round(revC / 100), b: Math.round(c.gross), b2: Math.round((overheadByMonth?.[m] ?? 0) / 100) })),
+            { aLabel: "Revenue", bLabel: "Payroll gross", b2Label: "Overhead (non-staff)", overlay: { values: pts.map(({ c }) => c.paid), label: "Staff paid" } },
           );
           const rev = pts.reduce((t, p) => t + p.revC / 100, 0);
           const gross = pts.reduce((t, p) => t + p.c.gross, 0);
+          const oh = pts.reduce((t, p) => t + (overheadByMonth?.[p.m] ?? 0) / 100, 0);
           return (
             <div class="card section-block">
               <h3>Revenue, payroll &amp; staff — {fyLabel(fy)}</h3>
               <div dangerouslySetInnerHTML={{ __html: svg }} />
               <p class="muted" style="font-size:11px;margin:6px 0 0">
-                Revenue from client billing (ties to Xero). Payroll gross is {rev ? Math.round((gross / rev) * 100) : 0}% of revenue over these {pts.length} months.
+                Revenue from client billing (ties to Xero). Over these {pts.length} months payroll gross is {rev ? Math.round((gross / rev) * 100) : 0}% of revenue, and with non-staff overhead {rev ? Math.round(((gross + oh) / rev) * 100) : 0}%. Overhead excludes overhead staff time (already in payroll); client direct costs are not shown.
               </p>
             </div>
           );

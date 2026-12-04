@@ -335,12 +335,17 @@ app.get("/app/payroll", async (c) => {
   // Company revenue (client billing, reconciles to Xero) for the FY's captured months.
   const revMonths = rangeInclusive(`${fy - 1}-03`, `${fy}-02`).filter((p) => p >= BILLING_START && (!lastCaptured || p <= lastCaptured));
   const revenueByMonth: Record<string, number> = {};
+  // Non-staff overhead (pool less overhead staff time, which payroll gross already holds).
+  const overheadByMonth: Record<string, number> = {};
   if (revMonths.length) {
     const resMap = await computeBillingMonths(c.env.DB, revMonths);
-    for (const [p, r] of resMap) revenueByMonth[p] = r.clients.reduce((t, x) => t + x.revenueC, 0);
+    for (const [p, r] of resMap) {
+      revenueByMonth[p] = r.clients.reduce((t, x) => t + x.revenueC, 0);
+      overheadByMonth[p] = r.poolC - r.poolPeopleC;
+    }
   }
   return c.html(
-    <PayrollReportPage employees={employees} report={report} fy={fy} fyChoices={fyChoices} fyTable={buildFyTable(employees, report, fy, lastCaptured)} lastCaptured={lastCaptured} revenueByMonth={revenueByMonth} />,
+    <PayrollReportPage employees={employees} report={report} fy={fy} fyChoices={fyChoices} fyTable={buildFyTable(employees, report, fy, lastCaptured)} lastCaptured={lastCaptured} revenueByMonth={revenueByMonth} overheadByMonth={overheadByMonth} />,
   );
 });
 
