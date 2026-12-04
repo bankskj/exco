@@ -2,6 +2,7 @@ import type { FC } from "hono/jsx";
 import { Layout, AsAt, Info, ExportPdfButton } from "./layout";
 import type { PeriodResult, ClientResult, ProjectResult } from "../lib/billing_types";
 import { formatZAR } from "../lib/money";
+import { pairColumns } from "../lib/charts";
 import { label, shortLabel, fiscalYearOf, fyLabel } from "../lib/period";
 
 /** Cents → whole-rand display (grids never show decimals). */
@@ -1004,6 +1005,29 @@ export const ClientTrackerPage: FC<ClientTrackerPageProps> = ({
             return <Kpi label="Net after overhead" value={R(t)} tone={t < 0 ? "neg" : "pos"} sub="balance − overhead share" />;
           })()}
         </div>
+
+        {(() => {
+          // Computed months only; cost follows the Overhead toggle.
+          const pts = months
+            .map((m, i) => ({ m, r: perMonth[i] }))
+            .filter((x): x is { m: string; r: ClientResult } => x.r != null);
+          if (!pts.length) return null;
+          const costOf = (r: ClientResult) => r.peopleC + r.directC + (showOverhead ? r.overheadC : 0);
+          const svg = pairColumns(
+            pts.map(({ m, r }) => ({ label: shortLabel(m), a: Math.round(r.revenueC / 100), b: Math.round(costOf(r) / 100) })),
+            {
+              aLabel: "Revenue",
+              bLabel: showOverhead ? "Cost incl. overhead" : "Cost (people + direct)",
+              overlay: { values: pts.map(({ r }) => r.peopleByStaff.filter((sp) => sp.amountC !== 0).length), label: "Staff on client" },
+            },
+          );
+          return (
+            <div class="card section-block">
+              <h3>Revenue, cost &amp; staff — {periodLabel}</h3>
+              <div dangerouslySetInnerHTML={{ __html: svg }} />
+            </div>
+          );
+        })()}
 
         {projectCount > 1 && projects.length ? (
           <div style="margin:10px 0 2px">

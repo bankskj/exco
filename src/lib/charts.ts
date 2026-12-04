@@ -229,6 +229,78 @@ export function columnChart(
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" preserveAspectRatio="xMidYMid meet" font-family="-apple-system,Segoe UI,Roboto,sans-serif" role="img">${out}</svg>`;
 }
 
+/** Two columns per month (e.g. revenue vs cost, ZAR on the left axis) with an optional count line on the right axis. */
+export function pairColumns(
+  rows: { label: string; a: number; b: number }[],
+  opts: {
+    aLabel: string;
+    bLabel: string;
+    aColor?: string;
+    bColor?: string;
+    width?: number;
+    height?: number;
+    overlay?: { values: number[]; color?: string; label: string };
+  },
+): string {
+  const W = opts.width ?? 720;
+  const H = opts.height ?? 250;
+  const ac = opts.aColor ?? GREEN;
+  const bc = opts.bColor ?? RED;
+  const ov = opts.overlay;
+  const m = { t: 26, r: ov ? 44 : 16, b: 28, l: 64 };
+  const iw = W - m.l - m.r;
+  const ih = H - m.t - m.b;
+  if (rows.length === 0) return emptyChart(W, H);
+  const minV = Math.min(0, ...rows.map((r) => Math.min(r.a, r.b)));
+  const ns = niceScale(minV, Math.max(1000, ...rows.map((r) => Math.max(r.a, r.b))));
+  const lo = minV >= 0 ? 0 : ns.lo;
+  const hi = ns.hi;
+  const y = (v: number) => m.t + ih - ((v - lo) / (hi - lo || 1)) * ih;
+  const band = iw / rows.length;
+  const bw = Math.min(26, band * 0.36);
+  const steps = 4;
+  let out = "";
+  for (let s = 0; s <= steps; s++) {
+    const v = lo + ((hi - lo) * s) / steps;
+    const yy = y(v);
+    out += `<line x1="${m.l}" y1="${yy.toFixed(1)}" x2="${W - m.r}" y2="${yy.toFixed(1)}" stroke="${GRID}"/>`;
+    out += `<text x="${m.l - 8}" y="${(yy + 4).toFixed(1)}" fill="${TEXT}" font-size="11" text-anchor="end">${esc(formatZARCompact(v))}</text>`;
+  }
+  const cx = (i: number) => m.l + band * i + band / 2;
+  const y0 = y(0);
+  const bar = (x: number, v: number, col: string, tip: string) => {
+    const top = Math.min(y(v), y0);
+    return `<rect x="${x.toFixed(1)}" y="${top.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.abs(y0 - y(v)).toFixed(1)}" fill="${col}" opacity="0.85" rx="2"><title>${esc(tip)}</title></rect>`;
+  };
+  const every = Math.max(1, Math.ceil(rows.length / 12));
+  rows.forEach((r, i) => {
+    out += bar(cx(i) - bw - 1, r.a, ac, `${r.label} ${opts.aLabel}: ${formatZAR(r.a)}`);
+    out += bar(cx(i) + 1, r.b, bc, `${r.label} ${opts.bLabel}: ${formatZAR(r.b)}`);
+    if (i % every === 0) out += `<text x="${cx(i).toFixed(1)}" y="${H - 8}" fill="${TEXT}" font-size="11" text-anchor="middle">${esc(r.label)}</text>`;
+  });
+  out += `<line x1="${m.l}" y1="${y0.toFixed(1)}" x2="${W - m.r}" y2="${y0.toFixed(1)}" stroke="${AXIS}" stroke-width="1.5"/>`;
+  const legend: [string, string][] = [[ac, opts.aLabel], [bc, opts.bLabel]];
+  if (ov && ov.values.length === rows.length) {
+    const oc = ov.color ?? "#f6c453";
+    const ohi = Math.max(steps, Math.ceil((Math.max(1, ...ov.values) * 1.15) / steps) * steps);
+    const oy = (v: number) => m.t + ih - (v / ohi) * ih;
+    for (let s = 0; s <= steps; s++) {
+      const v = (ohi * s) / steps;
+      out += `<text x="${W - m.r + 8}" y="${(oy(v) + 4).toFixed(1)}" fill="${oc}" font-size="11" opacity="0.8">${Math.round(v)}</text>`;
+    }
+    const pts = ov.values.map((v, i) => ({ x: cx(i), y: oy(v) }));
+    out += `<path d="${pts.map((p, i) => `${i ? "L" : "M"}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ")}" fill="none" stroke="${oc}" stroke-width="2"/>`;
+    out += pts.map((p, i) => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3" fill="${oc}"><title>${esc(rows[i].label)}: ${ov.values[i]}</title></circle>`).join("");
+    legend.push([oc, `${ov.label} (right axis)`]);
+  }
+  let lx = m.l;
+  for (const [col, text] of legend) {
+    out += `<rect x="${lx}" y="6" width="10" height="3" fill="${col}"/><text x="${lx + 14}" y="11" fill="${TEXT}" font-size="11">${esc(text)}</text>`;
+    lx += 26 + text.length * 6.2;
+  }
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" preserveAspectRatio="xMidYMid meet" font-family="-apple-system,Segoe UI,Roboto,sans-serif" role="img">${out}</svg>`;
+}
+
 /** Horizontal bar list for breakdowns (e.g. cost per mentor, income per source). */
 export function hBars(items: { label: string; value: number }[], opts?: { width?: number; color?: string }): string {
   const W = opts?.width ?? 360;
