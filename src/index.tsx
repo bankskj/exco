@@ -2542,6 +2542,21 @@ app.get("/app/clients", async (c) => {
       showCarry={showCarry}
       autoPrint={c.req.query("print") === "1"}
       chargebackNotes={await chargebackNotes(c.env.DB)}
+      trend={computed.map((m) => {
+        const cls = resMap.get(m)!.clients;
+        const sum = (f: (x: ClientResult) => number) => cls.reduce((t, x) => t + f(x), 0);
+        // Each staff member once, however many clients they worked on that month.
+        const staff = new Map<string, StaffPiece>();
+        for (const cl of cls) for (const sp of cl.peopleByStaff) if (sp.amountC !== 0) staff.set(sp.employeeId, sp);
+        return {
+          month: m,
+          revenueC: sum((x) => x.revenueC),
+          peopleC: sum((x) => x.peopleC),
+          directC: sum((x) => x.directC),
+          overheadC: sum((x) => x.overheadC),
+          peopleByStaff: [...staff.values()],
+        };
+      })}
     />,
   );
 });
