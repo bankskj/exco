@@ -826,6 +826,40 @@ const LineItemTable: FC<{ title: string; rows: TrackerLineItem[]; partyLabel: st
   );
 };
 
+/** Monthly revenue vs cost columns with a staff-count line — client tracker and project view. */
+const TrackerChart: FC<{
+  months: string[];
+  perMonth: (Pick<ClientResult, "revenueC" | "peopleC" | "directC" | "overheadC" | "peopleByStaff"> | null)[];
+  showOverhead: boolean;
+  periodLabel: string;
+  staffLabel?: string;
+}> = ({ months, perMonth, showOverhead, periodLabel, staffLabel }) => {
+  // Computed months only; cost follows the Overhead toggle.
+  const pts = months.flatMap((m, i) => {
+    const r = perMonth[i];
+    return r ? [{ m, r }] : [];
+  });
+  if (!pts.length) return null;
+  const svg = pairColumns(
+    pts.map(({ m, r }) => ({
+      label: shortLabel(m),
+      a: Math.round(r.revenueC / 100),
+      b: Math.round((r.peopleC + r.directC + (showOverhead ? r.overheadC : 0)) / 100),
+    })),
+    {
+      aLabel: "Revenue",
+      bLabel: showOverhead ? "Cost incl. overhead" : "Cost (people + direct)",
+      overlay: { values: pts.map(({ r }) => r.peopleByStaff.filter((sp) => sp.amountC !== 0).length), label: staffLabel ?? "Staff on client" },
+    },
+  );
+  return (
+    <div class="card section-block">
+      <h3>Revenue, cost &amp; staff — {periodLabel}</h3>
+      <div dangerouslySetInnerHTML={{ __html: svg }} />
+    </div>
+  );
+};
+
 type TrackerCol = { t: "m"; i: number } | { t: "q"; i: number } | { t: "fy" };
 
 const buildCols = (months: string[]): TrackerCol[] => {
@@ -1006,28 +1040,7 @@ export const ClientTrackerPage: FC<ClientTrackerPageProps> = ({
           })()}
         </div>
 
-        {(() => {
-          // Computed months only; cost follows the Overhead toggle.
-          const pts = months
-            .map((m, i) => ({ m, r: perMonth[i] }))
-            .filter((x): x is { m: string; r: ClientResult } => x.r != null);
-          if (!pts.length) return null;
-          const costOf = (r: ClientResult) => r.peopleC + r.directC + (showOverhead ? r.overheadC : 0);
-          const svg = pairColumns(
-            pts.map(({ m, r }) => ({ label: shortLabel(m), a: Math.round(r.revenueC / 100), b: Math.round(costOf(r) / 100) })),
-            {
-              aLabel: "Revenue",
-              bLabel: showOverhead ? "Cost incl. overhead" : "Cost (people + direct)",
-              overlay: { values: pts.map(({ r }) => r.peopleByStaff.filter((sp) => sp.amountC !== 0).length), label: "Staff on client" },
-            },
-          );
-          return (
-            <div class="card section-block">
-              <h3>Revenue, cost &amp; staff — {periodLabel}</h3>
-              <div dangerouslySetInnerHTML={{ __html: svg }} />
-            </div>
-          );
-        })()}
+        <TrackerChart months={months} perMonth={perMonth} showOverhead={showOverhead} periodLabel={periodLabel} />
 
         {projectCount > 1 && projects.length ? (
           <div style="margin:10px 0 2px">
@@ -1245,6 +1258,8 @@ export const ProjectViewPage: FC<ProjectViewPageProps> = ({ client, project, mon
           <Kpi label={`Revenue — ${periodLabel}`} value={R(fyTotal.revenueC)} />
           <Kpi label={`Net — ${periodLabel}`} value={R(fyTotal.netC)} tone={fyTotal.netC < 0 ? "neg" : "pos"} />
         </div>
+
+        <TrackerChart months={months} perMonth={perMonth} showOverhead={showOverhead} periodLabel={periodLabel} staffLabel="Staff on project" />
 
         <div class="section-block tablewrap">
           <table class="grid">
