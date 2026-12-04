@@ -1,6 +1,6 @@
 import type { FC } from "hono/jsx";
 import { Layout, AsAt, Info, ExportPdfButton } from "./layout";
-import type { PeriodResult, ClientResult, ProjectResult } from "../lib/billing_types";
+import type { PeriodResult, ClientResult, ProjectResult, StaffPiece } from "../lib/billing_types";
 import { formatZAR } from "../lib/money";
 import { pairColumns } from "../lib/charts";
 import { label, shortLabel, fiscalYearOf, fyLabel } from "../lib/period";
@@ -80,6 +80,8 @@ export type ClientsSummaryPageProps = {
   /** ?print=1 — open the print dialog on load (the PDF export). */
   autoPrint?: boolean;
   chargebackNotes?: ChargebackNote[];
+  /** All clients combined, per computed month — the revenue / cost / staff chart. */
+  trend?: { month: string; revenueC: number; peopleC: number; directC: number; overheadC: number; peopleByStaff: StaffPiece[] }[];
 };
 
 const budgetVariance = (c: { netC: number; budgetRevenueC: number | null; budgetCostC: number | null }): number | null =>
@@ -104,6 +106,7 @@ export const ClientsSummaryPage: FC<ClientsSummaryPageProps> = ({
   open,
   autoPrint,
   chargebackNotes,
+  trend,
 }) => {
   const togQS = `oh=${showOverhead ? 1 : 0}&cy=${showCarry ? 1 : 0}`;
   const base = `/app/clients?p=${periodKey}&${togQS}`;
@@ -239,6 +242,16 @@ export const ClientsSummaryPage: FC<ClientsSummaryPageProps> = ({
                 return <Kpi label="Net after overhead" value={R(t)} tone={t < 0 ? "neg" : "pos"} sub="balance − overhead pool" />;
               })()}
             </div>
+
+            {trend && trend.length > 1 ? (
+              <TrackerChart
+                months={trend.map((t) => t.month)}
+                perMonth={trend}
+                showOverhead={showOverhead}
+                periodLabel={periodLabel}
+                staffLabel="Staff on client work"
+              />
+            ) : null}
 
             {result.reconciliation.ok ? (
               <p style="margin:14px 0 0">
@@ -1256,7 +1269,11 @@ export const ProjectViewPage: FC<ProjectViewPageProps> = ({ client, project, mon
             }
           />
           <Kpi label={`Revenue — ${periodLabel}`} value={R(fyTotal.revenueC)} />
-          <Kpi label={`Net — ${periodLabel}`} value={R(fyTotal.netC)} tone={fyTotal.netC < 0 ? "neg" : "pos"} />
+          {(() => {
+            // Whatever the toggles: Balance less this project's overhead share.
+            const t = fyTotal.contributionC - fyTotal.overheadC;
+            return <Kpi label="Net after overhead" value={R(t)} tone={t < 0 ? "neg" : "pos"} sub={`balance ${R(fyTotal.contributionC)} − overhead ${R(fyTotal.overheadC)}`} />;
+          })()}
         </div>
 
         <TrackerChart months={months} perMonth={perMonth} showOverhead={showOverhead} periodLabel={periodLabel} staffLabel="Staff on project" />
@@ -1302,6 +1319,7 @@ export const ProjectViewPage: FC<ProjectViewPageProps> = ({ client, project, mon
               {showOverhead ? row("Overhead recovery", (a) => a.overheadC) : null}
               {showCarry ? row("Carry", (a) => (a.carryC === 0 ? null : a.carryC)) : null}
               {row(netLabel, adjNet, true, true)}
+              {showOverhead && !showCarry ? null : row("Net after overhead", (a) => a.contributionC - a.overheadC, true)}
               <tr>
                 <td style="text-align:left">Net %</td>
                 {cols.map((c) => {
