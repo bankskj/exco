@@ -840,7 +840,7 @@ const LineItemTable: FC<{ title: string; rows: TrackerLineItem[]; partyLabel: st
 };
 
 /** Monthly revenue vs cost columns with a staff-count line — client tracker and project view. */
-const TrackerChart: FC<{
+export const TrackerChart: FC<{
   months: string[];
   perMonth: (Pick<ClientResult, "revenueC" | "peopleC" | "directC" | "overheadC" | "peopleByStaff"> | null)[];
   showOverhead: boolean;

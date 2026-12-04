@@ -170,7 +170,11 @@ app.get("/app", async (c) => {
   const vat = vatRaw != null && vatRaw !== "" && !vatErr
     ? { amount: Number(vatRaw) || 0, accounts: (await getMeta(c.env.DB, "vat_owing_accounts")) || "VAT control", asAt: (await getMeta(c.env.DB, "vat_owing_asat")) || null }
     : null;
-  return c.html(<Dashboard s={snapshot} vat={vat} vatError={vatErr} lastSyncLabel={derived.lastSync ? formatDMYTime(derived.lastSync) : null} msg={msg} />);
+  // FY-to-date company revenue vs cost (incl. overhead) and staff on client work.
+  const nowM = nowBillingPeriod();
+  const fyMonths = rangeInclusive(`${fiscalYearOf(nowM) - 1}-03`, nowM).filter((m) => m >= BILLING_START);
+  const trend = fyMonths.length ? companyTrend(await computeBillingMonths(c.env.DB, fyMonths), fyMonths) : [];
+  return c.html(<Dashboard s={snapshot} vat={vat} vatError={vatErr} lastSyncLabel={derived.lastSync ? formatDMYTime(derived.lastSync) : null} msg={msg} trend={trend} trendLabel={fyLabel(fiscalYearOf(nowM))} />);
 });
 
 // ---------- Finance overview ----------
@@ -2550,24 +2554,31 @@ app.get("/app/clients", async (c) => {
       showCarry={showCarry}
       autoPrint={c.req.query("print") === "1"}
       chargebackNotes={await chargebackNotes(c.env.DB)}
-      trend={computed.map((m) => {
-        const cls = resMap.get(m)!.clients;
-        const sum = (f: (x: ClientResult) => number) => cls.reduce((t, x) => t + f(x), 0);
-        // Each staff member once, however many clients they worked on that month.
-        const staff = new Map<string, StaffPiece>();
-        for (const cl of cls) for (const sp of cl.peopleByStaff) if (sp.amountC !== 0) staff.set(sp.employeeId, sp);
-        return {
-          month: m,
-          revenueC: sum((x) => x.revenueC),
-          peopleC: sum((x) => x.peopleC),
-          directC: sum((x) => x.directC),
-          overheadC: sum((x) => x.overheadC),
-          peopleByStaff: [...staff.values()],
-        };
-      })}
+      trend={companyTrend(resMap, computed)}
     />,
   );
 });
+
+/** All clients combined per month (revenue / people / direct / overhead, distinct staff) — the revenue, cost & staff charts. */
+function companyTrend(resMap: Map<string, PeriodResult>, months: string[]) {
+  return months
+    .filter((m) => resMap.has(m))
+    .map((m) => {
+      const cls = resMap.get(m)!.clients;
+      const sum = (f: (x: ClientResult) => number) => cls.reduce((t, x) => t + f(x), 0);
+      // Each staff member once, however many clients they worked on that month.
+      const staff = new Map<string, StaffPiece>();
+      for (const cl of cls) for (const sp of cl.peopleByStaff) if (sp.amountC !== 0) staff.set(sp.employeeId, sp);
+      return {
+        month: m,
+        revenueC: sum((x) => x.revenueC),
+        peopleC: sum((x) => x.peopleC),
+        directC: sum((x) => x.directC),
+        overheadC: sum((x) => x.overheadC),
+        peopleByStaff: [...staff.values()],
+      };
+    });
+}
 
 /** Active overhead charge-back rules, one line each, for the Direct breakdown rows. */
 async function chargebackNotes(db: D1Database): Promise<ChargebackNote[]> {

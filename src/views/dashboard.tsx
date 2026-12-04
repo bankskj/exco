@@ -4,6 +4,8 @@ import type { Snapshot } from "../lib/metrics";
 import { formatZAR } from "../lib/money";
 import { label, fyLabel } from "../lib/period";
 import { RISK_LABEL, riskSub } from "./cashflow_derived";
+import { TrackerChart } from "./clients";
+import type { StaffPiece } from "../lib/billing_types";
 
 const Big: FC<{ href: string; label: string; value: string; tone?: string; badge?: "actual" | "forecast" | "estimate" | "manual"; info?: string; children?: unknown }> =
   ({ href, label: l, value, tone, badge, info, children }) => (
@@ -29,7 +31,9 @@ export const Dashboard: FC<{
   vatError: string | null;
   lastSyncLabel: string | null;
   msg?: string;
-}> = ({ s, vat, vatError, lastSyncLabel, msg }) => {
+  trend?: { month: string; revenueC: number; peopleC: number; directC: number; overheadC: number; peopleByStaff: StaffPiece[] }[];
+  trendLabel?: string;
+}> = ({ s, vat, vatError, lastSyncLabel, msg, trend, trendLabel }) => {
   const overdueShare = s.receivables.outstanding ? Math.round((s.receivables.overdue30 / s.receivables.outstanding) * 100) : 0;
   return (
     <Layout title="Overview" authed section="overview" wide>
@@ -100,6 +104,18 @@ export const Dashboard: FC<{
             )}
           </Big>
         </div>
+
+        {trend && trend.length > 1 ? (
+          <a href="/app/clients?p=fy&oh=1" style="display:block;color:inherit;text-decoration:none">
+            <TrackerChart
+              months={trend.map((t) => t.month)}
+              perMonth={trend}
+              showOverhead
+              periodLabel={`${trendLabel ?? ""} to date`}
+              staffLabel="Staff on client work"
+            />
+          </a>
+        ) : null}
 
         <h3 class="section-block">Attention required</h3>
         <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px">
