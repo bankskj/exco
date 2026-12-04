@@ -2283,6 +2283,7 @@ function trackerGridCsv(title: string, months: string[], per: (GridSource | null
   gridRow("Overhead recovery", per.map((r) => r?.overheadC ?? null));
   gridRow("Carry (General Sales loss)", per.map((r) => (r ? r.carryC ?? 0 : null)));
   gridRow("Net (after overhead & carry)", per.map((r) => r?.netC ?? null));
+  gridRow("Net after overhead", per.map((r) => (r ? r.contributionC - r.overheadC : null)));
   return out;
 }
 function appendLineItemsCsv(out: string[], items: TrackerLineItems, esc: (v: unknown) => string, R2: (c: number) => string): void {
@@ -2878,22 +2879,31 @@ app.get("/app/clients/export.csv", async (c) => {
   const allLines = c.req.query("lines") === "all";
   const rows: string[] = [];
   for (const cl of result?.clients ?? []) {
-    rows.push([esc(cl.name), allLines ? "Total" : null, "", R2(cl.revenueC), R2(cl.peopleC), R2(cl.directC), R2(cl.contributionC), cl.contributionPct?.toFixed(1) ?? "", R2(cl.overheadC), R2(cl.carryC ?? 0), R2(cl.netC), cl.netPct?.toFixed(1) ?? ""].filter((x) => x !== null).join(","));
+    rows.push([esc(cl.name), allLines ? "Total" : null, "", R2(cl.revenueC), R2(cl.peopleC), R2(cl.directC), R2(cl.contributionC), cl.contributionPct?.toFixed(1) ?? "", R2(cl.overheadC), R2(cl.carryC ?? 0), R2(cl.netC), cl.netPct?.toFixed(1) ?? "", R2(cl.contributionC - cl.overheadC)].filter((x) => x !== null).join(","));
     if (!allLines) continue;
     const nz = <T extends { amountC: number }>(xs: T[]) => [...xs].filter((x) => x.amountC !== 0).sort((a, b) => Math.abs(b.amountC) - Math.abs(a.amountC));
     const detail = (section: string, label: string, col: 0 | 1 | 2, amountC: number) => {
       const cells = ["", "", ""];
       cells[col] = R2(amountC);
-      rows.push([esc(cl.name), esc(section), esc(label), ...cells, "", "", "", "", "", ""].join(","));
+      rows.push([esc(cl.name), esc(section), esc(label), ...cells, "", "", "", "", "", "", ""].join(","));
     };
     for (const g of nz(cl.revenueByGroup)) detail("Revenue by group", g.group, 0, g.amountC);
     for (const sp of nz(cl.peopleByStaff)) detail("People by staff", sp.estimated ? `${sp.name} (estimated)` : sp.name, 1, sp.amountC);
     for (const g of nz(cl.directByGroup)) detail("Direct by report group", g.group, 2, g.amountC);
     for (const x of nz(cl.directBySupplier)) detail("Direct by supplier", x.supplier, 2, x.amountC);
   }
+  // Company lines: the whole overhead pool against total Balance, as the
+  // "Net after overhead" KPI card shows it, whatever the toggles.
+  if (result) {
+    const t = result.totals;
+    const lead = allLines ? ["", ""] : [];
+    rows.push(["Total", ...lead, R2(t.revenueC), R2(t.peopleC), R2(t.directC), R2(t.contributionC), "", R2(t.overheadC), R2(t.carryC ?? 0), R2(t.netC), "", R2(t.contributionC - t.overheadC)].join(","));
+    rows.push(["Overhead pool", ...lead, "", "", "", "", "", "", "", "", "", R2(-result.poolC)].join(","));
+    rows.push(["Net after overhead (balance − overhead pool)", ...lead, "", "", "", "", "", "", "", "", "", R2(t.contributionC - result.poolC)].join(","));
+  }
   const head = allLines
-    ? `client,line_type,line,revenue,people,direct,balance,balance_pct,overhead,carry,net,net_pct — ${pl}`
-    : `client,revenue,people,direct,balance,balance_pct,overhead,carry,net,net_pct — ${pl}`;
+    ? `client,line_type,line,revenue,people,direct,balance,balance_pct,overhead,carry,net,net_pct,net_after_overhead — ${pl}`
+    : `client,revenue,people,direct,balance,balance_pct,overhead,carry,net,net_pct,net_after_overhead — ${pl}`;
   return csvResponse(c, `clients-${pKey}${allLines ? "-all-lines" : ""}.csv`, [head, ...rows].join("\n"));
 });
 
