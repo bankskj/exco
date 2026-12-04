@@ -847,7 +847,7 @@ export const TrackerChart: FC<{
   periodLabel: string;
   staffLabel?: string;
 }> = ({ months, perMonth, showOverhead, periodLabel, staffLabel }) => {
-  // Computed months only; cost follows the Overhead toggle.
+  // Computed months only.
   const pts = months.flatMap((m, i) => {
     const r = perMonth[i];
     return r ? [{ m, r }] : [];
@@ -857,11 +857,14 @@ export const TrackerChart: FC<{
     pts.map(({ m, r }) => ({
       label: shortLabel(m),
       a: Math.round(r.revenueC / 100),
-      b: Math.round((r.peopleC + r.directC + (showOverhead ? r.overheadC : 0)) / 100),
+      b: Math.round((r.peopleC + r.directC) / 100),
+      // Overhead always stacked on cost, whatever the toggle — otherwise every month looks far too profitable.
+      b2: Math.round(r.overheadC / 100),
     })),
     {
       aLabel: "Revenue",
-      bLabel: showOverhead ? "Cost incl. overhead" : "Cost (people + direct)",
+      bLabel: "People + direct",
+      b2Label: "Overhead",
       overlay: { values: pts.map(({ r }) => r.peopleByStaff.filter((sp) => sp.amountC !== 0).length), label: staffLabel ?? "Staff on client" },
     },
   );

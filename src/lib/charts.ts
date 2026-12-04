@@ -231,12 +231,15 @@ export function columnChart(
 
 /** Two columns per month (e.g. revenue vs cost, ZAR on the left axis) with an optional count line on the right axis. */
 export function pairColumns(
-  rows: { label: string; a: number; b: number }[],
+  rows: { label: string; a: number; b: number; b2?: number }[],
   opts: {
     aLabel: string;
     bLabel: string;
     aColor?: string;
     bColor?: string;
+    /** Optional second segment stacked on top of b (e.g. overhead on top of direct cost). */
+    b2Label?: string;
+    b2Color?: string;
     width?: number;
     height?: number;
     overlay?: { values: number[]; color?: string; label: string };
@@ -252,7 +255,7 @@ export function pairColumns(
   const ih = H - m.t - m.b;
   if (rows.length === 0) return emptyChart(W, H);
   const minV = Math.min(0, ...rows.map((r) => Math.min(r.a, r.b)));
-  const ns = niceScale(minV, Math.max(1000, ...rows.map((r) => Math.max(r.a, r.b))));
+  const ns = niceScale(minV, Math.max(1000, ...rows.map((r) => Math.max(r.a, r.b + (r.b2 ?? 0)))));
   const lo = minV >= 0 ? 0 : ns.lo;
   const hi = ns.hi;
   const y = (v: number) => m.t + ih - ((v - lo) / (hi - lo || 1)) * ih;
@@ -268,18 +271,21 @@ export function pairColumns(
   }
   const cx = (i: number) => m.l + band * i + band / 2;
   const y0 = y(0);
-  const bar = (x: number, v: number, col: string, tip: string) => {
-    const top = Math.min(y(v), y0);
-    return `<rect x="${x.toFixed(1)}" y="${top.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.abs(y0 - y(v)).toFixed(1)}" fill="${col}" opacity="0.85" rx="2"><title>${esc(tip)}</title></rect>`;
+  const b2c = opts.b2Color ?? "#f4a3a3";
+  const bar = (x: number, v: number, col: string, tip: string, base = 0) => {
+    const y1 = y(base), y2 = y(base + v);
+    return `<rect x="${x.toFixed(1)}" y="${Math.min(y1, y2).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.abs(y1 - y2).toFixed(1)}" fill="${col}" opacity="0.85" rx="2"><title>${esc(tip)}</title></rect>`;
   };
   const every = Math.max(1, Math.ceil(rows.length / 12));
   rows.forEach((r, i) => {
     out += bar(cx(i) - bw - 1, r.a, ac, `${r.label} ${opts.aLabel}: ${formatZAR(r.a)}`);
     out += bar(cx(i) + 1, r.b, bc, `${r.label} ${opts.bLabel}: ${formatZAR(r.b)}`);
+    if (r.b2) out += bar(cx(i) + 1, r.b2, b2c, `${r.label} ${opts.b2Label ?? ""}: ${formatZAR(r.b2)} (total cost ${formatZAR(r.b + r.b2)})`, r.b);
     if (i % every === 0) out += `<text x="${cx(i).toFixed(1)}" y="${H - 8}" fill="${TEXT}" font-size="11" text-anchor="middle">${esc(r.label)}</text>`;
   });
   out += `<line x1="${m.l}" y1="${y0.toFixed(1)}" x2="${W - m.r}" y2="${y0.toFixed(1)}" stroke="${AXIS}" stroke-width="1.5"/>`;
   const legend: [string, string][] = [[ac, opts.aLabel], [bc, opts.bLabel]];
+  if (opts.b2Label && rows.some((r) => r.b2)) legend.push([b2c, opts.b2Label]);
   if (ov && ov.values.length === rows.length) {
     const oc = ov.color ?? "#f6c453";
     const ohi = Math.max(steps, Math.ceil((Math.max(1, ...ov.values) * 1.15) / steps) * steps);
