@@ -3,7 +3,7 @@ import { Layout } from "./layout";
 import { type Employee, type EmployeeType, type PayrollEntry, type LastPaid, EMPLOYEE_TYPES, TYPE_LABEL, hasPaye, registerDrift, lastCapturedPeriod } from "../data/payroll";
 import { formatZAR } from "../lib/money";
 import { label, shortLabel, maxPeriod, fiscalYearOf, fyLabel, fyRangeLabel, formatDMY } from "../lib/period";
-import { lineChart, columnChart } from "../lib/charts";
+import { lineChart, columnChart, pairColumns } from "../lib/charts";
 
 type Triple = { gross: number; paye: number; nett: number };
 const zero = (): Triple => ({ gross: 0, paye: 0, nett: 0 });
@@ -279,7 +279,9 @@ export const PayrollReportPage: FC<{
   fyChoices: number[];
   fyTable: { months: string[]; cells: FyCell[]; people: FyPerson[] };
   lastCaptured: string;
-}> = ({ employees, report, fy, fyChoices, fyTable, lastCaptured }) => {
+  /** Client-billing revenue in cents per captured FY month (from Mar 2026). */
+  revenueByMonth?: Record<string, number>;
+}> = ({ employees, report, fy, fyChoices, fyTable, lastCaptured, revenueByMonth }) => {
   // The trend stops at the last captured month — a lone pre-captured entry
   // ahead of it isn't a real month of pay.
   const trend = report.periods
@@ -378,6 +380,29 @@ export const PayrollReportPage: FC<{
             ) : null}
           </div>
         </div>
+
+        {(() => {
+          // Revenue vs payroll gross for the FY months that have both.
+          const pts = fyTable.months.flatMap((m, i) =>
+            revenueByMonth && m in revenueByMonth && !fyTable.cells[i].planned ? [{ m, c: fyTable.cells[i], revC: revenueByMonth[m] }] : [],
+          );
+          if (pts.length < 2) return null;
+          const svg = pairColumns(
+            pts.map(({ m, c, revC }) => ({ label: shortLabel(m), a: Math.round(revC / 100), b: Math.round(c.gross) })),
+            { aLabel: "Revenue", bLabel: "Payroll gross", overlay: { values: pts.map(({ c }) => c.paid), label: "Staff paid" } },
+          );
+          const rev = pts.reduce((t, p) => t + p.revC / 100, 0);
+          const gross = pts.reduce((t, p) => t + p.c.gross, 0);
+          return (
+            <div class="card section-block">
+              <h3>Revenue, payroll &amp; staff — {fyLabel(fy)}</h3>
+              <div dangerouslySetInnerHTML={{ __html: svg }} />
+              <p class="muted" style="font-size:11px;margin:6px 0 0">
+                Revenue from client billing (ties to Xero). Payroll gross is {rev ? Math.round((gross / rev) * 100) : 0}% of revenue over these {pts.length} months.
+              </p>
+            </div>
+          );
+        })()}
       </div>
     </Layout>
   );

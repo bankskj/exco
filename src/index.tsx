@@ -328,8 +328,15 @@ app.get("/app/payroll", async (c) => {
   const fy = Number.isInteger(fyQ) && fyQ > 2000 && fyQ < 2100 ? fyQ : curFy;
   const dataFys = report.periods.map(fiscalYearOf);
   const fyChoices = [...new Set([...dataFys, curFy, curFy + 1, fy])].sort((a, b) => a - b);
+  // Company revenue (client billing, reconciles to Xero) for the FY's captured months.
+  const revMonths = rangeInclusive(`${fy - 1}-03`, `${fy}-02`).filter((p) => p >= BILLING_START && (!lastCaptured || p <= lastCaptured));
+  const revenueByMonth: Record<string, number> = {};
+  if (revMonths.length) {
+    const resMap = await computeBillingMonths(c.env.DB, revMonths);
+    for (const [p, r] of resMap) revenueByMonth[p] = r.clients.reduce((t, x) => t + x.revenueC, 0);
+  }
   return c.html(
-    <PayrollReportPage employees={employees} report={report} fy={fy} fyChoices={fyChoices} fyTable={buildFyTable(employees, report, fy, lastCaptured)} lastCaptured={lastCaptured} />,
+    <PayrollReportPage employees={employees} report={report} fy={fy} fyChoices={fyChoices} fyTable={buildFyTable(employees, report, fy, lastCaptured)} lastCaptured={lastCaptured} revenueByMonth={revenueByMonth} />,
   );
 });
 
