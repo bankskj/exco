@@ -52,6 +52,14 @@ const Kpi: FC<{ label: string; value: string; sub?: string; tone?: string }> = (
 // Summary page
 // ---------------------------------------------------------------------------
 
+/** One active overhead charge-back rule, pre-formatted for the breakdown rows. */
+export type ChargebackNote = { clientId: string; projectId: string; text: string };
+const CB_GROUP = "Overhead charge-back";
+const cbHint = (notes: ChargebackNote[] | undefined, keep: (n: ChargebackNote) => boolean): string | null => {
+  const t = (notes ?? []).filter(keep).map((n) => n.text);
+  return t.length ? t.join(" · ") : null;
+};
+
 export type ClientsSummaryPageProps = {
   result: PeriodResult | null;
   periodKey: BillingPeriodKey;
@@ -70,6 +78,7 @@ export type ClientsSummaryPageProps = {
   open?: string[] | "all";
   /** ?print=1 — open the print dialog on load (the PDF export). */
   autoPrint?: boolean;
+  chargebackNotes?: ChargebackNote[];
 };
 
 const budgetVariance = (c: { netC: number; budgetRevenueC: number | null; budgetCostC: number | null }): number | null =>
@@ -93,6 +102,7 @@ export const ClientsSummaryPage: FC<ClientsSummaryPageProps> = ({
   showCarry,
   open,
   autoPrint,
+  chargebackNotes,
 }) => {
   const togQS = `oh=${showOverhead ? 1 : 0}&cy=${showCarry ? 1 : 0}`;
   const base = `/app/clients?p=${periodKey}&${togQS}`;
@@ -107,11 +117,12 @@ export const ClientsSummaryPage: FC<ClientsSummaryPageProps> = ({
   const tailCols = 3 + (showOverhead ? 1 : 0) + (showCarry ? 1 : 0) + 2; // Balance, Bal %, [OH], [Carry], Net, Net %, Budget var
   /** Breakdown sub-rows under one client: each item lands in its own column. */
   const breakdownRows = (c: ClientResult) => {
-    const line = (label: string, col: 0 | 1 | 2, amountC: number, badge?: string | null) => (
+    const line = (label: string, col: 0 | 1 | 2, amountC: number, badge?: string | null, hint?: string | null) => (
       <tr style="opacity:.85">
         <td style="text-align:left;padding-left:30px" class="muted">
           {label}
           {badge ? <span class="badge estimate" style="margin-left:6px">{badge}</span> : null}
+          {hint ? <div class="cellhint">{hint}</div> : null}
         </td>
         {[0, 1, 2].map((i) => (
           <td class={`num ${i === col && amountC < 0 ? "neg" : ""}`}>{i === col ? R(amountC) : ""}</td>
@@ -134,7 +145,7 @@ export const ClientsSummaryPage: FC<ClientsSummaryPageProps> = ({
         {ppl.length ? head("People by staff") : null}
         {ppl.map((sp) => line(sp.name, 1, sp.amountC, sp.estimated ? "estimated" : null))}
         {dir.length ? head("Direct by report group") : null}
-        {dir.map((g) => line(g.group, 2, g.amountC))}
+        {dir.map((g) => line(g.group, 2, g.amountC, null, g.group === CB_GROUP ? cbHint(chargebackNotes, (n) => n.clientId === c.clientId) : null))}
         {sup.length ? head("Direct by supplier — same total, split by who was paid") : null}
         {sup.map((x) => line(x.supplier, 2, x.amountC))}
         {!rev.length && !ppl.length && !dir.length ? (
@@ -704,6 +715,7 @@ export type ClientTrackerPageProps = {
   /** Export detail: every breakdown line (default) or totals only. */
   lines?: "all" | "totals";
   items?: TrackerLineItems;
+  chargebackNotes?: ChargebackNote[];
 };
 
 export type TrackerLineItem = {
@@ -874,6 +886,7 @@ export const ClientTrackerPage: FC<ClientTrackerPageProps> = ({
   full,
   lines,
   items,
+  chargebackNotes,
 }) => {
   const isExp = (k: string) => (full && lines !== "totals") || expand === k;
   const adjNet = (a: TrackerAggregate): number => a.contributionC - (showOverhead ? a.overheadC : 0) - (showCarry ? a.carryC : 0);
@@ -1025,7 +1038,12 @@ export const ClientTrackerPage: FC<ClientTrackerPageProps> = ({
                 <>
                   <tr><td style="text-align:left;padding-left:26px;font-size:11px" class="muted" colspan={cols.length + 1}>Direct by report group</td></tr>
                   {directGroups.map((g) =>
-                    subRow(g, perMonth.map((m) => (m ? m.directByGroup.find((x) => x.group === g)?.amountC ?? 0 : null))),
+                    subRow(
+                      g,
+                      perMonth.map((m) => (m ? m.directByGroup.find((x) => x.group === g)?.amountC ?? 0 : null)),
+                      null,
+                      g === CB_GROUP ? cbHint(chargebackNotes, (n) => n.clientId === client.id) : null,
+                    ),
                   )}
                   {suppliers.length ? (
                     <tr><td style="text-align:left;padding-left:26px;font-size:11px" class="muted" colspan={cols.length + 1}>Direct by supplier — same total, split by who was paid</td></tr>
@@ -1099,6 +1117,7 @@ export type ProjectViewPageProps = {
   /** Export detail: every breakdown line (default) or totals only. */
   lines?: "all" | "totals";
   items?: TrackerLineItems;
+  chargebackNotes?: ChargebackNote[];
   /** Open expansion: "revenue" | "people" | "direct" | "suppliers" | null. */
   expand?: string | null;
 };
@@ -1107,7 +1126,7 @@ export type ProjectViewPageProps = {
  * Per-project tracker — same month layout as the client tracker (months + FY
  * total, no quarter columns), plus contract-value and invoiced-to-date KPIs.
  */
-export const ProjectViewPage: FC<ProjectViewPageProps> = ({ client, project, months, perMonth, fyTotal, periodLabel, showOverhead, showCarry, full, lines, items, expand }) => {
+export const ProjectViewPage: FC<ProjectViewPageProps> = ({ client, project, months, perMonth, fyTotal, periodLabel, showOverhead, showCarry, full, lines, items, expand, chargebackNotes }) => {
   const isExp = (k: string) => (full && lines !== "totals") || expand === k;
   const tq = `oh=${showOverhead ? 1 : 0}&cy=${showCarry ? 1 : 0}`;
   const adjNet = (a: TrackerAggregate): number => a.contributionC - (showOverhead ? a.overheadC : 0) - (showCarry ? a.carryC : 0);
@@ -1139,11 +1158,12 @@ export const ProjectViewPage: FC<ProjectViewPageProps> = ({ client, project, mon
   );
   const hasBudget = fyTotal.budgetRevenueC != null || fyTotal.budgetCostC != null;
   /** Indented breakdown row (full export only); FY column sums the months. */
-  const sub = (name: string, vals: (number | null)[], badge?: string | null) => (
+  const sub = (name: string, vals: (number | null)[], badge?: string | null, hint?: string | null) => (
     <tr style="opacity:.85">
       <td style="text-align:left;padding-left:26px" class="muted">
         {name}
         {badge ? <span class="badge estimate" style="margin-left:6px">{badge}</span> : null}
+        {hint ? <div class="cellhint">{hint}</div> : null}
       </td>
       {cols.map((c) => {
         const v = c.t === "m" ? vals[c.i] : vals.reduce<number>((t, x) => t + (x ?? 0), 0);
@@ -1227,7 +1247,14 @@ export const ProjectViewPage: FC<ProjectViewPageProps> = ({ client, project, mon
               {isExp("direct") || isExp("suppliers") ? (
                 <>
                   {heading("Direct by report group")}
-                  {directGroups.map((g) => sub(g, perMonth.map((m) => (m ? m.directByGroup.find((x) => x.group === g)?.amountC ?? 0 : null))))}
+                  {directGroups.map((g) =>
+                    sub(
+                      g,
+                      perMonth.map((m) => (m ? m.directByGroup.find((x) => x.group === g)?.amountC ?? 0 : null)),
+                      null,
+                      g === CB_GROUP ? cbHint(chargebackNotes, (n) => n.projectId === project.id) : null,
+                    ),
+                  )}
                   {suppliers.length ? heading("Direct by supplier — same total, split by who was paid") : null}
                   {suppliers.map((sp) => sub(sp, perMonth.map((m) => (m ? m.directBySupplier.find((x) => x.supplier === sp)?.amountC ?? 0 : null))))}
                 </>

@@ -68,7 +68,7 @@ import {
   type AllocationInput, type CostLineView,
 } from "./data/billing";
 import { getActor } from "./auth";
-import { ClientsSummaryPage, ClientTrackerPage, ProjectViewPage, type BillingPeriodKey, type TrackerAggregate, type TrackerLineItems } from "./views/clients";
+import { ClientsSummaryPage, ClientTrackerPage, ProjectViewPage, type BillingPeriodKey, type TrackerAggregate, type TrackerLineItems, type ChargebackNote } from "./views/clients";
 import { AllocationsPage, type AllocationsPageProps } from "./views/allocations";
 import { CostInboxPage, CostRulesPage, DirectorSpendPage, type CostInboxTab, type CostInboxLine, type CostRuleListRow, type CostRuleEditing, type CostRulePreviewRow, type DirectorSpendGroup } from "./views/costs";
 import { ChargebacksPage } from "./views/chargebacks";
@@ -2541,9 +2541,30 @@ app.get("/app/clients", async (c) => {
       showOverhead={showOverhead}
       showCarry={showCarry}
       autoPrint={c.req.query("print") === "1"}
+      chargebackNotes={await chargebackNotes(c.env.DB)}
     />,
   );
 });
+
+/** Active overhead charge-back rules, one line each, for the Direct breakdown rows. */
+async function chargebackNotes(db: D1Database): Promise<ChargebackNote[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT cb.supplier, cb.project_id, p.client_id, cb.default_c, cb.start_period, cb.end_period, cb.note
+         FROM overhead_chargebacks cb JOIN projects p ON p.id = cb.project_id
+        WHERE cb.active = 1 ORDER BY cb.supplier`,
+    )
+    .all<any>();
+  const my = (p: string) => `${p.slice(5, 7)}/${p.slice(0, 4)}`;
+  return (results ?? []).map((r) => ({
+    clientId: String(r.client_id),
+    projectId: String(r.project_id),
+    text:
+      `${r.supplier}: ${formatZAR(Math.round(Number(r.default_c) / 100))}/month from ${my(String(r.start_period))}` +
+      (r.end_period ? ` to ${my(String(r.end_period))}` : "") +
+      (r.note ? ` — ${r.note}` : ""),
+  }));
+}
 
 // ---- Settings (registered before /app/clients/:id) --------------------------
 
@@ -2898,6 +2919,7 @@ app.get("/app/clients/:id", async (c) => {
       fyTotal={fyTotal}
       expand={c.req.query("expand") ?? null}
       projectCount={projects.length}
+      chargebackNotes={await chargebackNotes(db)}
       periodLabel={fyLabel(fy)}
       showOverhead={viewToggle(c, "oh")}
       showCarry={viewToggle(c, "cy")}
@@ -2937,6 +2959,7 @@ app.get("/app/clients/:id/projects/:pid", async (c) => {
       months={months}
       perMonth={perMonth}
       fyTotal={perMonth.reduce(aggAdd, EMPTY_AGG)}
+      chargebackNotes={await chargebackNotes(db)}
       periodLabel={fyLabel(fy)}
       showOverhead={viewToggle(c, "oh")}
       showCarry={viewToggle(c, "cy")}
