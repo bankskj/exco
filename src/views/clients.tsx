@@ -981,6 +981,17 @@ export const ClientTrackerPage: FC<ClientTrackerPageProps> = ({
           </div>
         </div>
 
+        <div class="kpis section-block">
+          <Kpi label={`Revenue — ${periodLabel}`} value={R(fyTotal.revenueC)} />
+          <Kpi label="Balance" value={R(fyTotal.contributionC)} tone={fyTotal.contributionC < 0 ? "neg" : "pos"} sub="revenue − people − direct" />
+          <Kpi label="Overhead share" value={R(fyTotal.overheadC)} sub="this client's share of the pool" />
+          {(() => {
+            // Whatever the toggles: Balance less this client's overhead share.
+            const t = fyTotal.contributionC - fyTotal.overheadC;
+            return <Kpi label="Net after overhead" value={R(t)} tone={t < 0 ? "neg" : "pos"} sub="balance − overhead share" />;
+          })()}
+        </div>
+
         {projectCount > 1 && projects.length ? (
           <div style="margin:10px 0 2px">
             {projects.map(([id, name]) => (
@@ -1028,6 +1039,7 @@ export const ClientTrackerPage: FC<ClientTrackerPageProps> = ({
               {showOverhead ? numRow("Overhead recovery", (a) => a.overheadC) : null}
               {showCarry ? numRow("Carry (General Sales loss)", (a) => (a.carryC === 0 ? null : a.carryC)) : null}
               {numRow(netLabel, adjNet, { negRed: true, strong: true })}
+              {showOverhead && !showCarry ? null : numRow("Net after overhead", (a) => a.contributionC - a.overheadC, { negRed: true })}
               <tr>
                 <td style="text-align:left">Net %</td>
                 {cols.map((c) => {
