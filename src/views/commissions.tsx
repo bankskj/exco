@@ -269,7 +269,10 @@ export const CommissionsPage: FC<{
                     <td class="num">{formatZAR(totPaid)}</td>
                     <td class="num">{formatZAR(all.reduce((s2, x) => s2 + (x.d.invoice_nett ?? 0), 0))}</td>
                     <td></td>
-                    <td class="num">{formatZAR(all.reduce((s2, x) => s2 + (x.t.commEarned ?? 0), 0))}</td>
+                    <td class="num" title="Owed to staff: invoiced or paid deals only, same as the card above">
+                      {formatZAR(all.reduce((s2, x) => { const st = commissionState(x.d); return s2 + (st === "earned" || st === "payable" ? x.t.commEarned ?? 0 : 0); }, 0))}
+                      <div class="cellhint">owed</div>
+                    </td>
                     <td></td>
                   </tr>
                 ) : null}
