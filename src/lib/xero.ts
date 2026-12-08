@@ -821,6 +821,55 @@ export async function fetchChartOfAccounts(accessToken: string, tenantId: string
   return out;
 }
 
+/** One balance from the Balance Sheet: + money we hold, − money we owe. */
+export type BankLine = { name: string; kind: "bank" | "card" | "loan" | "other"; balance: number };
+export type BankPosition = { asAt: string; date: string; accounts: BankLine[]; loans: BankLine[]; otherLiabilities: BankLine[] };
+
+/** Loan-type liabilities that must be settled to "owe nothing" (not director / shareholder loans). */
+const LOAN_RE = /revolv|\bloan\b|facility|overdraft|access bond|credit line|credit card/i;
+const NOT_LOAN_RE = /director|shareholder|member|related part/i;
+
+/**
+ * Actual bank position as at today from Xero: every BANK-type account
+ * (cheque, savings, credit cards — overdrawn or in credit) plus loan / facility
+ * / overdraft liabilities, read from the Balance Sheet. Signed: + held, − owed.
+ */
+export async function fetchBankPosition(accessToken: string, tenantId: string): Promise<BankPosition> {
+  const get = billingGet(accessToken, tenantId);
+  const acc = await get("https://api.xero.com/api.xro/2.0/Accounts");
+  const bankIds = new Map<string, "bank" | "card">();
+  for (const a of acc?.Accounts ?? []) {
+    if (String(a.Type) !== "BANK" || String(a.Status ?? "ACTIVE") === "ARCHIVED") continue;
+    bankIds.set(String(a.AccountID), String(a.BankAccountType ?? "") === "CREDITCARD" ? "card" : "bank");
+  }
+  const date = new Date().toISOString().slice(0, 10);
+  const bs = await get(`https://api.xero.com/api.xro/2.0/Reports/BalanceSheet?date=${date}`);
+  const accounts: BankLine[] = [];
+  const loans: BankLine[] = [];
+  const otherLiabilities: BankLine[] = [];
+  const walk = (rows: any[], liability: boolean) => {
+    for (const r of rows ?? []) {
+      if (r.RowType === "Section") {
+        walk(r.Rows ?? [], liability || /liabilit/i.test(String(r.Title ?? "")));
+        continue;
+      }
+      if (r.RowType !== "Row") continue;
+      const cells = r.Cells ?? [];
+      const name = String(cells[0]?.Value ?? "").trim();
+      const id = String((cells[0]?.Attributes ?? []).find((x: any) => x.Id === "account")?.Value ?? "");
+      const v = Number(cells[1]?.Value ?? 0);
+      if (!name || !Number.isFinite(v)) continue;
+      const signed = liability ? -v : v;
+      const kind = bankIds.get(id);
+      if (kind) accounts.push({ name, kind, balance: signed });
+      else if (liability && v !== 0 && LOAN_RE.test(name) && !NOT_LOAN_RE.test(name)) loans.push({ name, kind: "loan", balance: signed });
+      else if (liability && v !== 0) otherLiabilities.push({ name, kind: "other", balance: signed });
+    }
+  };
+  walk(bs?.Reports?.[0]?.Rows ?? [], false);
+  return { asAt: new Date().toISOString(), date, accounts, loans, otherLiabilities };
+}
+
 export type XeroTrackingCategory = { name: string; options: string[] };
 
 /** GET /TrackingCategories — active categories and their active options. */

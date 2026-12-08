@@ -38,6 +38,7 @@ import { buildDerivedCashflow } from "./lib/cashflow_engine";
 import { listRepeatingSchedules, replaceRepeatingSchedules } from "./data/repeating";
 import { RecurringPage } from "./views/recurring";
 import { projectSchedules, groupByDueMonth, RECURRING_HORIZON_MONTHS } from "./lib/recurring";
+import { fetchBankPosition, type BankPosition } from "./lib/xero";
 import { authUrl, exchangeCode, persistTokens, ensureAccessToken, fetchConnections, fetchRepeatingBills, fetchRepeatingRaw, toSchedules, fetchVendorBillSummary, vendorToBill, fetchProfitAndLoss, fetchDebtorCohorts, fetchActualTxns, fetchVatOwing, type PnL, type PnLRow } from "./lib/xero";
 import { getAllMeta } from "./data/db";
 import { LOGO_PNG_B64 } from "./assets/logo";
@@ -174,7 +175,7 @@ app.get("/app", async (c) => {
   const nowM = nowBillingPeriod();
   const fyMonths = rangeInclusive(`${fiscalYearOf(nowM) - 1}-03`, nowM).filter((m) => m >= BILLING_START);
   const trend = fyMonths.length ? companyTrend(await computeBillingMonths(c.env.DB, fyMonths), fyMonths) : [];
-  return c.html(<Dashboard s={snapshot} vat={vat} vatError={vatErr} lastSyncLabel={derived.lastSync ? formatDMYTime(derived.lastSync) : null} msg={msg} trend={trend} trendLabel={fyLabel(fiscalYearOf(nowM))} />);
+  return c.html(<Dashboard s={snapshot} vat={vat} vatError={vatErr} lastSyncLabel={derived.lastSync ? formatDMYTime(derived.lastSync) : null} msg={msg} trend={trend} trendLabel={fyLabel(fiscalYearOf(nowM))} bank={(await walkAwayInputs(c.env, derived)).bank} />);
 });
 
 // ---------- Finance overview ----------
@@ -904,6 +905,33 @@ async function loadDerived(env: Bindings, basis: "cash" | "accrual" = "cash") {
   return { settings, cf, actuals, syncNote, overrideCats, adjCats, entries, collections, position, dealValues, dealCommValues, deals, facilityLimit, lastSync, payrollEmps, payrollEntries, allExpenses, scheduled, replaced };
 }
 
+/** Inputs for the walk-away balance: Xero bank position, this month's payroll, average monthly expenses. */
+async function walkAwayInputs(env: Bindings, derived: { actuals: Map<string, CfActual>; payrollEntries: { period: string; gross: number }[] }) {
+  const raw = await getMeta(env.DB, "bank_position");
+  let bank: BankPosition | null = null;
+  try {
+    bank = raw ? (JSON.parse(raw) as BankPosition) : null;
+  } catch {
+    bank = null;
+  }
+  const bankError = (await getMeta(env.DB, "bank_position_error")) || null;
+  const nowM = new Date().toISOString().slice(0, 7);
+  // Staff pay at the end of this month: this month's captured payroll, else the last captured month.
+  const byP = new Map<string, number>();
+  for (const e of derived.payrollEntries) if (e.gross > 0 && e.period <= nowM) byP.set(e.period, (byP.get(e.period) ?? 0) + e.gross);
+  const payP = byP.has(nowM) ? nowM : [...byP.keys()].sort().pop() ?? null;
+  const payroll = { amount: payP ? byP.get(payP)! : 0, month: payP, current: payP === nowM };
+  // Average monthly non-payroll spend (cash paid: developers/contractors + other), last 3 completed months.
+  const done = [...derived.actuals.keys()].filter((m) => m < nowM).sort().slice(-3);
+  const avgExpenses = {
+    amount: done.length ? done.reduce((t, m) => t + (derived.actuals.get(m)!.dev + derived.actuals.get(m)!.other), 0) / done.length : 0,
+    months: done,
+  };
+  const vatRaw = await getMeta(env.DB, "vat_owing");
+  const vatOwing = vatRaw != null && vatRaw !== "" && !(await getMeta(env.DB, "vat_error")) ? Number(vatRaw) || 0 : null;
+  return { bank, bankError, payroll, avgExpenses, vatOwing };
+}
+
 app.get("/app/finance/cash", async (c) => {
   // Cash & Liquidity is cash-basis only: the accrual P&L that matches Xero lives on Profit & Loss.
   const { derived, snapshot } = await loadSnapshot(c.env);
@@ -920,7 +948,8 @@ app.get("/app/finance/cash", async (c) => {
       bankEstimate={snapshot.cash.bankEstimate} facility={snapshot.facility} liquidity={snapshot.liquidity}
       risk={snapshot.cash.risk} fundingMonth={snapshot.cash.fundingMonth} next30Net={snapshot.cash.next30Net}
       receivablesOutstanding={snapshot.receivables.outstanding} commissionOwed={snapshot.pipeline.commissionEarned}
-      syncNote={syncNote} lastSync={derived.lastSync ? formatDMYTime(derived.lastSync) : null} msg={msg} />,
+      syncNote={syncNote} lastSync={derived.lastSync ? formatDMYTime(derived.lastSync) : null} msg={msg}
+      walk={await walkAwayInputs(c.env, derived)} />,
   );
 });
 app.get("/app/accounts", (c) => c.redirect(`/app/finance/cash${c.req.query("fy") ? `?fy=${c.req.query("fy")}` : ""}`));
@@ -1661,6 +1690,14 @@ async function runXeroSync(env: Bindings): Promise<string> {
     await setMeta(env.DB, "vat_error", "");
   } catch (e) {
     await setMeta(env.DB, "vat_error", e instanceof Error ? e.message : "unknown");
+  }
+  // Actual bank, credit-card and loan balances as at today (Cash → walk-away balance).
+  try {
+    const pos = await fetchBankPosition(token, tenantId);
+    await setMeta(env.DB, "bank_position", JSON.stringify(pos));
+    await setMeta(env.DB, "bank_position_error", "");
+  } catch (e) {
+    await setMeta(env.DB, "bank_position_error", e instanceof Error ? e.message : "unknown");
   }
   await setMeta(env.DB, "xero_last_sync", new Date().toISOString());
   const msg = `Xero sync done: ${scheduleCount} repeating schedule(s), ${repeating.length} repeating bill(s), ${bills.length - repeating.length} recurring vendor(s) tracked, ${excluded} excluded — ${ins} new, ${upd} updated, ${pruned} stale removed.${billingMsg ? ` ${billingMsg}.` : ""}`;

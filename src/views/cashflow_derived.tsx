@@ -1,10 +1,11 @@
 import type { FC } from "hono/jsx";
+import type { BankPosition } from "../lib/xero";
 import { Layout, AsAt, Info, StateBadge } from "./layout";
 import type { DerivedCashflow } from "../lib/cashflow_engine";
 import type { CFSettings } from "../lib/forecast";
 import type { CashRisk } from "../lib/metrics";
 import { formatZAR } from "../lib/money";
-import { label, shortLabel, fiscalYearOf, fyLabel } from "../lib/period";
+import { label, shortLabel, fiscalYearOf, fyLabel, formatDMY } from "../lib/period";
 import { lineChart, comboBars } from "../lib/charts";
 import { FinanceTabs } from "./income";
 
@@ -48,8 +49,26 @@ export const CashLiquidityPage: FC<{
   syncNote?: string;
   lastSync?: string | null;
   msg?: string;
-}> = ({ cf, settings, fy, fys, bankEstimate, facility, liquidity, risk, fundingMonth, next30Net, receivablesOutstanding, commissionOwed, syncNote, lastSync, msg }) => {
-  const walkAway = bankEstimate + receivablesOutstanding - facility.used - commissionOwed;
+  walk?: {
+    bank: BankPosition | null;
+    bankError: string | null;
+    payroll: { amount: number; month: string | null; current: boolean };
+    avgExpenses: { amount: number; months: string[] };
+    vatOwing: number | null;
+  };
+}> = ({ cf, settings, fy, fys, bankEstimate, facility, liquidity, risk, fundingMonth, next30Net, receivablesOutstanding, commissionOwed, syncNote, lastSync, msg, walk }) => {
+  // Actual balances from Xero (last sync) when we have them; the model's estimate otherwise.
+  const bank = walk?.bank ?? null;
+  const bankLines = bank ? [...bank.accounts, ...bank.loans] : [];
+  const bankNet = bank ? bankLines.reduce((t, l) => t + l.balance, 0) : bankEstimate;
+  const cashHeld = bank ? bank.accounts.filter((l) => l.balance > 0).reduce((t, l) => t + l.balance, 0) : bankEstimate;
+  const owedOnAccounts = bank ? -bankLines.filter((l) => l.balance < 0).reduce((t, l) => t + l.balance, 0) : facility.used;
+  const payroll = walk?.payroll.amount ?? 0;
+  const avgExp = walk?.avgExpenses.amount ?? 0;
+  const walkAway = bank
+    ? bankNet + receivablesOutstanding - commissionOwed - payroll - avgExp
+    : bankEstimate + receivablesOutstanding - facility.used - commissionOwed - payroll - avgExp;
+  const bankAsAt = bank ? formatDMY(bank.date) : null;
   const inFy = (m: string) => fy == null || fiscalYearOf(m) === fy;
   const visible = cf.columns.filter((c) => inFy(c.month));
   const boundary = settings.actuals_through;
@@ -89,13 +108,25 @@ export const CashLiquidityPage: FC<{
         </div>
 
         <div class="kpis section-block">
-          <Kpi label="Bank balance" badge="estimate" value={formatZAR(bankEstimate)} tone={bankEstimate < 0 ? "neg" : "pos"}
-            sub={`modelled from the ${label(settings.opening_period)} statement anchor`}
-            info="Cash currently in the bank, estimated by the model: the anchored statement balance plus every cash movement since. Not a live bank feed." />
+          {bank ? (
+            <Kpi label="Bank balance (net)" badge="actual" value={formatZAR(bankNet)} tone={bankNet < 0 ? "neg" : "pos"}
+              sub={`Xero as at ${bankAsAt}: ${formatZAR(cashHeld)} held − ${formatZAR(owedOnAccounts)} owed`}
+              info="Every bank, credit-card, overdraft and loan account from the Xero Balance Sheet at the last sync, netted. Breakdown at the bottom of this page." />
+          ) : (
+            <Kpi label="Bank balance" badge="estimate" value={formatZAR(bankEstimate)} tone={bankEstimate < 0 ? "neg" : "pos"}
+              sub={`modelled from the ${label(settings.opening_period)} statement anchor — run a Xero sync for actual balances`}
+              info="Cash currently in the bank, estimated by the model: the anchored statement balance plus every cash movement since. Not a live bank feed." />
+          )}
+          {bank ? (
+            <Kpi label="Owed on bank accounts" badge="actual" value={formatZAR(owedOnAccounts)} tone={owedOnAccounts > 0 ? "warn" : ""}
+              sub="overdrafts, credit cards and loans in Xero"
+              info="What it would take to bring every overdrawn account, credit card and loan to zero, from the Xero Balance Sheet at the last sync." />
+          ) : (
           <Kpi label="Credit facility" value={facility.limit != null ? `${formatZAR(facility.used)} of ${formatZAR(facility.limit)}` : formatZAR(facility.used)}
             sub={facility.available != null ? `${formatZAR(facility.available)} available` : "set the facility limit under Forecast → Assumptions to see headroom"}
             tone={facility.used > 0 ? "warn" : ""}
             info="Amount currently drawn on the revolving access facility." />
+          )}
           <Kpi label="Available liquidity" value={liquidity != null ? formatZAR(liquidity) : "—"}
             tone={liquidity != null && liquidity < 0 ? "neg" : "pos"}
             sub="bank cash + undrawn facility"
@@ -104,8 +135,8 @@ export const CashLiquidityPage: FC<{
             sub="expected receipts − expected payments"
             info="The next forecast month's net cash movement, from the Forecast model." />
           <Kpi label="Walk-away balance" badge="estimate" value={formatZAR(walkAway)} tone={walkAway < 0 ? "neg" : "pos"}
-            sub="bank + invoices owed − facility − staff commission"
-            info="Where we'd stand right now if every outstanding customer invoice was collected, the facility settled and owed commission paid out. The full calculation is at the bottom of this page." />
+            sub="bank net + invoices owed − commission − this month's payroll − average expenses"
+            info="Where we'd stand if every bank, card, overdraft and loan account was brought to zero, every customer invoice collected, commission paid, staff paid at month end and one average month of expenses paid. The full calculation is at the bottom of this page." />
         </div>
 
         <div class="card section-block">
@@ -179,13 +210,42 @@ export const CashLiquidityPage: FC<{
             <h3 style="margin:0">Walk-away balance — the calculation, shown in full</h3>
             <span class="muted" style="font-size:12px">analytic view — debtors are not cash until collected</span>
           </div>
+          {bank ? (
+            <div class="tablewrap" style="margin-top:12px">
+              <table class="grid">
+                <thead><tr><th style="text-align:left">Xero account — as at {bankAsAt}</th><th style="text-align:left">Type</th><th>Balance</th><th>To bring to zero</th></tr></thead>
+                <tbody>
+                  {bankLines.map((l) => (
+                    <tr>
+                      <td style="text-align:left">{l.name}</td>
+                      <td style="text-align:left" class="muted">{l.kind === "card" ? "credit card" : l.kind === "loan" ? "loan / facility" : l.balance < 0 ? "bank (overdrawn)" : "bank"}</td>
+                      <td class={`num ${l.balance < 0 ? "neg" : ""}`}>{formatZAR(l.balance)}</td>
+                      <td class="num muted">{l.balance < 0 ? `pay ${formatZAR(-l.balance)}` : l.balance > 0 ? `${formatZAR(l.balance)} available` : "—"}</td>
+                    </tr>
+                  ))}
+                  <tr><td colspan={2} style="text-align:left;font-weight:700">Net across all accounts</td><td class={`num ${bankNet < 0 ? "neg" : ""}`} style="font-weight:700">{formatZAR(bankNet)}</td><td></td></tr>
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p class="muted" style="margin:10px 0 0;font-size:12px">
+              No Xero bank balances yet{walk?.bankError ? ` (last error: ${walk.bankError})` : ""} — run a Xero sync. Until then the bank line below is the model estimate.
+            </p>
+          )}
           <div class="kpis" style="margin-top:14px">
-            <div class="kpi"><div class="k-label">Bank balance <StateBadge state="estimate" /></div><div class={`k-value ${bankEstimate < 0 ? "neg" : "pos"}`}>{formatZAR(bankEstimate)}</div><div class="k-sub muted">anchored {label(settings.opening_period)} at {formatZAR(settings.opening_balance)}</div></div>
+            <div class="kpi"><div class="k-label">{bank ? "Bank net (all accounts to zero)" : "Bank balance"} <StateBadge state={bank ? "actual" : "estimate"} /></div><div class={`k-value ${bankNet < 0 ? "neg" : "pos"}`}>{formatZAR(bankNet)}</div><div class="k-sub muted">{bank ? `held − overdrafts, cards & loans · Xero ${bankAsAt}` : `estimate anchored ${label(settings.opening_period)}`}</div></div>
+            {!bank ? <div class="kpi"><div class="k-label">− Credit facility used</div><div class="k-value neg">{formatZAR(facility.used)}</div><div class="k-sub muted">manual figure</div></div> : null}
             <div class="kpi"><div class="k-label">+ Amount owed by customers</div><div class="k-value warn">{formatZAR(receivablesOutstanding)}</div><div class="k-sub muted"><a href="/app/finance/receivables">open invoices</a> — credit notes not netted</div></div>
-            <div class="kpi"><div class="k-label">− Credit facility used</div><div class="k-value neg">{formatZAR(facility.used)}</div><div class="k-sub muted">owed on the access facility</div></div>
             <div class="kpi"><div class="k-label">− Commission owed to staff</div><div class="k-value neg">{formatZAR(commissionOwed)}</div><div class="k-sub muted"><a href="/app/pipeline">invoiced/paid deals</a></div></div>
-            <div class="kpi"><div class="k-label">= Walk-away balance</div><div class={`k-value ${walkAway < 0 ? "neg" : "pos"}`}>{formatZAR(walkAway)}</div><div class="k-sub muted">only if every debtor pays, the facility is settled and commission paid</div></div>
+            <div class="kpi"><div class="k-label">− Staff pay, end of this month</div><div class="k-value neg">{formatZAR(payroll)}</div><div class="k-sub muted">{walk?.payroll.month ? (walk.payroll.current ? `gross, ${label(walk.payroll.month)} payroll` : `gross — ${label(walk.payroll.month)} payroll, this month not captured yet`) : "no payroll captured"}</div></div>
+            <div class="kpi"><div class="k-label">− Average month of expenses</div><div class="k-value neg">{formatZAR(avgExp)}</div><div class="k-sub muted">{walk?.avgExpenses.months.length ? `cash paid, non-payroll, avg of ${walk.avgExpenses.months.map((m) => label(m)).join(", ")}` : "no actuals yet"}</div></div>
+            <div class="kpi"><div class="k-label">= Walk-away balance</div><div class={`k-value ${walkAway < 0 ? "neg" : "pos"}`}>{formatZAR(walkAway)}</div><div class="k-sub muted">all accounts at zero, debtors collected, commission, staff and a month's expenses paid</div></div>
           </div>
+          {walk?.vatOwing ? (
+            <p class="muted" style="margin:10px 0 0;font-size:12px">
+              Not included: VAT owed to SARS {formatZAR(walk.vatOwing)} (Xero VAT control). Taking it off would leave {formatZAR(walkAway - walk.vatOwing)}.
+            </p>
+          ) : null}
         </div>
       </div>
     </Layout>

@@ -2,7 +2,8 @@ import type { FC } from "hono/jsx";
 import { Layout, AsAt, Info, StateBadge } from "./layout";
 import type { Snapshot } from "../lib/metrics";
 import { formatZAR } from "../lib/money";
-import { label, fyLabel } from "../lib/period";
+import { label, fyLabel, formatDMY } from "../lib/period";
+import type { BankPosition } from "../lib/xero";
 import { RISK_LABEL, riskSub } from "./cashflow_derived";
 import { TrackerChart } from "./clients";
 import type { StaffPiece } from "../lib/billing_types";
@@ -33,7 +34,9 @@ export const Dashboard: FC<{
   msg?: string;
   trend?: { month: string; revenueC: number; peopleC: number; directC: number; overheadC: number; peopleByStaff: StaffPiece[] }[];
   trendLabel?: string;
-}> = ({ s, vat, vatError, lastSyncLabel, msg, trend, trendLabel }) => {
+  bank?: BankPosition | null;
+}> = ({ s, vat, vatError, lastSyncLabel, msg, trend, trendLabel, bank }) => {
+  const bankNet = bank ? [...bank.accounts, ...bank.loans].reduce((t, l) => t + l.balance, 0) : null;
   const overdueShare = s.receivables.outstanding ? Math.round((s.receivables.overdue30 / s.receivables.outstanding) * 100) : 0;
   return (
     <Layout title="Overview" authed section="overview" wide>
@@ -58,12 +61,20 @@ export const Dashboard: FC<{
         {msg ? <div class="callout" style="margin-top:16px">{msg}</div> : null}
 
         <div class="grid section-block" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px">
+          {bankNet != null && bank ? (
+          <Big href="/app/finance/cash" label="Cash available (net)" badge="actual"
+            value={formatZAR(bankNet)} tone={bankNet < 0 ? "neg" : "pos"}
+            info="All bank, credit-card, overdraft and loan accounts from the Xero Balance Sheet at the last sync, netted.">
+            <span class="muted">Xero, as at {formatDMY(bank.date)} — breakdown on Cash</span>
+          </Big>
+          ) : (
           <Big href="/app/finance/cash" label="Cash available" badge="estimate"
             value={formatZAR(s.cash.bankEstimate)} tone={s.cash.bankEstimate < 0 ? "neg" : "pos"}
             info="Estimated bank balance: the anchored statement balance plus every cash movement since. Not a live bank feed.">
             <span class="muted">bank balance as at {label(s.cash.asAtMonth)}</span>
             {s.liquidity != null ? <div class="muted">available liquidity {formatZAR(s.liquidity)} (incl. undrawn facility)</div> : null}
           </Big>
+          )}
 
           <Big href="/app/finance/receivables" label="Outstanding customer invoices" badge="actual"
             value={formatZAR(s.receivables.outstanding)} tone="warn"
