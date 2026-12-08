@@ -916,15 +916,26 @@ async function walkAwayInputs(env: Bindings, derived: { actuals: Map<string, CfA
   }
   const bankError = (await getMeta(env.DB, "bank_position_error")) || null;
   const nowM = new Date().toISOString().slice(0, 7);
-  // Staff pay at the end of this month: this month's captured payroll, else the last captured month.
-  const byP = new Map<string, number>();
-  for (const e of derived.payrollEntries) if (e.gross > 0 && e.period <= nowM) byP.set(e.period, (byP.get(e.period) ?? 0) + e.gross);
-  const payP = byP.has(nowM) ? nowM : [...byP.keys()].sort().pop() ?? null;
-  const payroll = { amount: payP ? byP.get(payP)! : 0, month: payP, current: payP === nowM };
-  // Average monthly non-payroll spend (cash paid: developers/contractors + other), last 3 completed months.
+  // Staff pay at the end of this month: this month's payroll once it is fully captured
+  // (at least as many people as the last complete month), else the last complete month.
+  const byP = new Map<string, { g: number; n: number }>();
+  for (const e of derived.payrollEntries) {
+    if (e.gross <= 0 || e.period > nowM) continue;
+    const t = byP.get(e.period) ?? { g: 0, n: 0 };
+    t.g += e.gross;
+    t.n++;
+    byP.set(e.period, t);
+  }
+  const prevP = [...byP.keys()].filter((p) => p < nowM).sort().pop() ?? null;
+  const cur = byP.get(nowM);
+  const useCur = !!cur && (!prevP || cur.n >= byP.get(prevP)!.n);
+  const payP = useCur ? nowM : prevP;
+  const payroll = { amount: payP ? byP.get(payP)!.g : 0, month: payP, current: useCur };
+  // Average monthly non-payroll spend: Xero cash P&L "other" expenses, last 3 completed months.
+  // Staff and developer accounts are left out — payroll gross already covers them (incl. PAYE).
   const done = [...derived.actuals.keys()].filter((m) => m < nowM).sort().slice(-3);
   const avgExpenses = {
-    amount: done.length ? done.reduce((t, m) => t + (derived.actuals.get(m)!.dev + derived.actuals.get(m)!.other), 0) / done.length : 0,
+    amount: done.length ? done.reduce((t, m) => t + derived.actuals.get(m)!.other, 0) / done.length : 0,
     months: done,
   };
   const vatRaw = await getMeta(env.DB, "vat_owing");
@@ -2034,6 +2045,7 @@ app.get("/app/accounts/deals/export.csv", async (c) => {
   const out = [head.join(",")];
   // Totals count each deal once, though a deal repeats on every ledger line.
   const tot = { nett: 0, comm: 0, owed: 0, payments: 0, invoices: 0 };
+  const owedByStaff = new Map<string, { owed: number; deals: number }>();
   for (const d of deals) {
     const comm = commissionOf(d);
     const st = commissionState(d);
@@ -2041,6 +2053,12 @@ app.get("/app/accounts/deals/export.csv", async (c) => {
     tot.nett += d.invoice_nett ?? 0;
     tot.comm += comm ?? 0;
     tot.owed += owed;
+    if (owed) {
+      const cur = owedByStaff.get(d.staff) ?? { owed: 0, deals: 0 };
+      cur.owed += owed;
+      cur.deals++;
+      owedByStaff.set(d.staff, cur);
+    }
     const dealCols = [
       csv(d.allocation), d.deal_date ? formatDMY(d.deal_date) : "", csv(d.staff), csv(d.client ?? ""), csv(d.quote_no ?? ""), csv(d.invoice_no ?? ""),
       d.invoice_nett != null ? d.invoice_nett.toFixed(2) : "", d.comm_pct != null ? String(d.comm_pct) : "",
@@ -2066,6 +2084,13 @@ app.get("/app/accounts/deals/export.csv", async (c) => {
       tot.nett.toFixed(2), "", tot.comm.toFixed(2), tot.owed.toFixed(2), csv(stageFilter ? STAGE_LABEL[stageFilter as keyof typeof STAGE_LABEL] : "All stages"),
       "", "", "", "", "", "", tot.payments.toFixed(2), tot.invoices.toFixed(2),
     ].join(","));
+    // Owed per staff member — same figures as the Pipeline page's per-staff card.
+    const blank = (n: number) => Array(n).fill("");
+    for (const [staff, v] of [...owedByStaff.entries()].sort((a, b) => b[1].owed - a[1].owed)) {
+      out.push([
+        csv(`Owed to ${staff} (${v.deals} deal${v.deals === 1 ? "" : "s"})`), "", csv(staff), ...blank(6), v.owed.toFixed(2), ...blank(9),
+      ].join(","));
+    }
   }
   const slug = [stageFilter, clientFilter].filter(Boolean).join("-").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   return csvResponse(c, slug ? `deals-${slug}.csv` : "deals.csv", out.join("\n"));
