@@ -33,7 +33,7 @@ import { SpendDetailPage, type SpendVendorRow, type SpendDoc } from "./views/mon
 import { IncomePage, type ExpenseBucket } from "./views/income";
 import { CashLiquidityPage } from "./views/cashflow_derived";
 import { CommissionsPage } from "./views/commissions";
-import { listCommissions, createCommission, setCommissionStage, setCommissionAmounts, updateCommissionDetails, deleteCommission, setIncludeForecast, listAllLines, addLine, deleteLine, COMM_STAGES, commissionOf, isClosedStage } from "./data/commissions";
+import { listCommissions, createCommission, setCommissionStage, setCommissionAmounts, updateCommissionDetails, deleteCommission, setIncludeForecast, listAllLines, addLine, deleteLine, COMM_STAGES, STAGE_LABEL, commissionOf, isClosedStage } from "./data/commissions";
 import { buildDerivedCashflow } from "./lib/cashflow_engine";
 import { listRepeatingSchedules, replaceRepeatingSchedules } from "./data/repeating";
 import { RecurringPage } from "./views/recurring";
@@ -1980,21 +1980,41 @@ app.post("/app/accounts/deals/line/delete", async (c) => {
 });
 
 app.get("/app/accounts/deals/export.csv", async (c) => {
-  const [deals, lines] = await Promise.all([listCommissions(c.env.DB), listAllLines(c.env.DB)]);
-  const byId = new Map(deals.map((d) => [d.id, d]));
+  const [allDeals, lines] = await Promise.all([listCommissions(c.env.DB), listAllLines(c.env.DB)]);
+  // Same filters as the Pipeline page: ?stage= and ?client= combine.
+  const clientFilter = c.req.query("client")?.trim() || null;
+  const stageRaw = c.req.query("stage");
+  const stageFilter = (COMM_STAGES as readonly string[]).includes(String(stageRaw)) ? String(stageRaw) : null;
+  const deals = allDeals.filter(
+    (d) => (!clientFilter || (d.client?.trim() || "(no client)") === clientFilter) && (!stageFilter || d.stage === stageFilter),
+  );
+  const linesByDeal = new Map<string, typeof lines>();
+  for (const l of lines) {
+    if (!linesByDeal.has(l.commission_id)) linesByDeal.set(l.commission_id, []);
+    linesByDeal.get(l.commission_id)!.push(l);
+  }
   const head = ["Deal", "Deal Date", "Staff", "Client", "Quote #", "Invoice #", "Invoice Nett", "Comm %", "Commission", "Stage", "Date", "Reference", "Transaction Type", "Allocation", "PO", "Description", "Payments", "Invoices"];
   const out = [head.join(",")];
-  for (const l of lines) {
-    const d = byId.get(l.commission_id);
-    out.push([
-      csv(d?.allocation ?? ""), d?.deal_date ? formatDMY(d.deal_date) : "", csv(d?.staff ?? ""), csv(d?.client ?? ""), csv(d?.quote_no ?? ""), csv(d?.invoice_no ?? ""),
-      d?.invoice_nett != null ? d.invoice_nett.toFixed(2) : "", d?.comm_pct != null ? String(d.comm_pct) : "", (() => { const v = d ? commissionOf(d) : null; return v != null ? v.toFixed(2) : ""; })(), d?.stage ?? "",
-      l.tx_date ? formatDMY(l.tx_date) : "", csv(l.reference ?? ""), csv(l.tx_type ?? ""), csv(l.allocation ?? ""),
-      csv(l.po_number ?? ""), csv(l.description ?? ""),
-      l.payment ? l.payment.toFixed(2) : "", l.invoice ? l.invoice.toFixed(2) : "",
-    ].join(","));
+  for (const d of deals) {
+    const dealCols = [
+      csv(d.allocation), d.deal_date ? formatDMY(d.deal_date) : "", csv(d.staff), csv(d.client ?? ""), csv(d.quote_no ?? ""), csv(d.invoice_no ?? ""),
+      d.invoice_nett != null ? d.invoice_nett.toFixed(2) : "", d.comm_pct != null ? String(d.comm_pct) : "",
+      (() => { const v = commissionOf(d); return v != null ? v.toFixed(2) : ""; })(), STAGE_LABEL[d.stage as keyof typeof STAGE_LABEL] ?? d.stage,
+    ];
+    const dl = [...(linesByDeal.get(d.id) ?? [])].sort((x, y) => (x.tx_date ?? "").localeCompare(y.tx_date ?? ""));
+    // Quotes and POs often have no ledger yet — still export the deal itself.
+    if (dl.length === 0) out.push([...dealCols, "", "", "", "", csv(d.po_number ?? ""), "", "", ""].join(","));
+    for (const l of dl) {
+      out.push([
+        ...dealCols,
+        l.tx_date ? formatDMY(l.tx_date) : "", csv(l.reference ?? ""), csv(l.tx_type ?? ""), csv(l.allocation ?? ""),
+        csv(l.po_number ?? ""), csv(l.description ?? ""),
+        l.payment ? l.payment.toFixed(2) : "", l.invoice ? l.invoice.toFixed(2) : "",
+      ].join(","));
+    }
   }
-  return csvResponse(c, "deals.csv", out.join("\n"));
+  const slug = [stageFilter, clientFilter].filter(Boolean).join("-").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  return csvResponse(c, slug ? `deals-${slug}.csv` : "deals.csv", out.join("\n"));
 });
 
 // ----- Monthly expense log -----

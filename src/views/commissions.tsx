@@ -107,7 +107,10 @@ export const CommissionsPage: FC<{
             </p>
             <AsAt />
           </div>
-          <a class="btn btn-sm" href="/app/accounts/deals/export.csv">⬇ Export CSV</a>
+          <a class="btn btn-sm" href={`/app/accounts/deals/export.csv${href({}).replace("/app/pipeline", "")}`}
+            title={stageFilter || clientFilter ? "Exports the deals matching the current stage/client filter" : "Exports every deal"}>
+            ⬇ Export CSV{stageFilter || clientFilter ? " (filtered)" : ""}
+          </a>
         </div>
 
         {saved ? <div class="callout section-block">✓ Saved.</div> : null}
