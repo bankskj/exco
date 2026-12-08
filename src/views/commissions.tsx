@@ -1,5 +1,5 @@
 import type { FC } from "hono/jsx";
-import { Layout, DateField } from "./layout";
+import { Layout, DateField, ExportPdfButton } from "./layout";
 import { type Commission, type CommissionLine, type CommStage, COMM_STAGES, STAGE_LABEL, TX_TYPES, commissionOf } from "../data/commissions";
 import { formatZAR } from "../lib/money";
 import { formatDMY } from "../lib/period";
@@ -110,11 +110,17 @@ export const CommissionsPage: FC<{
               <a href="/app/finance/forecast">cash forecast</a>.
             </p>
             <AsAt />
+            <p class="printinline muted" style="font-size:12px;margin:4px 0 0">
+              Showing: {stageFilter ? `stage ${STAGE_LABEL[stageFilter]}` : "all stages"} · {clientFilter ? `client ${clientFilter}` : "all clients"}
+            </p>
           </div>
-          <a class="btn btn-sm" href={`/app/accounts/deals/export.csv${href({}).replace("/app/pipeline", "")}`}
-            title={stageFilter || clientFilter ? "Exports the deals matching the current stage/client filter" : "Exports every deal"}>
-            ⬇ Export CSV{stageFilter || clientFilter ? " (filtered)" : ""}
-          </a>
+          <div class="row" style="gap:8px">
+            <a class="btn btn-sm" href={`/app/accounts/deals/export.csv${href({}).replace("/app/pipeline", "")}`}
+              title={stageFilter || clientFilter ? "Exports the deals matching the current stage/client filter" : "Exports every deal"}>
+              ⬇ Export CSV{stageFilter || clientFilter ? " (filtered)" : ""}
+            </a>
+            <ExportPdfButton label={stageFilter || clientFilter ? "Export PDF (filtered)" : "Export PDF"} />
+          </div>
         </div>
 
         {saved ? <div class="callout section-block">✓ Saved.</div> : null}
@@ -133,7 +139,7 @@ export const CommissionsPage: FC<{
           <Kpi label="Open deals" value={String(openDeals)} sub={`${visibleDeals.length} shown`} />
         </div>
 
-        <div class="card section-block">
+        <div class="card section-block noprint">
           <div class="row spread">
             <h3 style="margin:0">By stage — click to filter</h3>
             {stageFilter ? <a class="btn btn-sm" href={href({ stage: null })}>✕ Clear stage: {STAGE_LABEL[stageFilter]}</a> : null}
@@ -154,7 +160,7 @@ export const CommissionsPage: FC<{
           </div>
         </div>
 
-        <div class="card section-block">
+        <div class="card section-block noprint">
           <div class="row spread">
             <h3 style="margin:0">By client — click to filter</h3>
             {clientFilter ? <a class="btn btn-sm" href={href({ client: null })}>✕ Clear client: {clientFilter}</a> : null}
@@ -221,6 +227,7 @@ export const CommissionsPage: FC<{
                         <button class="btn btn-sm" type="submit" title={d.include_forecast ? "Included in the cash forecast — click to exclude" : "Excluded from the cash forecast — click to include"}
                           style={d.include_forecast ? "color:var(--accent-2)" : "opacity:.45"}>{d.include_forecast ? "✓" : "—"}</button>
                       </form>
+                      <span class="printinline">{d.include_forecast ? "✓" : "—"}</span>
                     </td>
                     <td class="num">{formatZAR(t.invoiced)}</td>
                     <td class="num">{formatZAR(t.paid)}</td>
@@ -300,7 +307,7 @@ export const CommissionsPage: FC<{
           </div>
         </div>
 
-        <div class="card section-block">
+        <div class="card section-block noprint">
           <h3>New deal</h3>
           <form method="post" action="/app/accounts/deals/add" class="formgrid">
             <div><label>Staff (earner)</label>

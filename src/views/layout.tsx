@@ -187,6 +187,7 @@ a.subnav { margin-right: 14px; font-weight: 600; }
 
 /* Print / Export PDF: re-skin the dark theme to paper via the CSS variables. */
 .printonly { display: none; }
+.printinline { display: none; }
 @page { size: A4 landscape; margin: 10mm; }
 @media print {
   .printonly { display: block; break-before: page; }
@@ -202,6 +203,11 @@ a.subnav { margin-right: 14px; font-weight: 600; }
   table.grid th, table.grid td { padding: 4px 6px; white-space: nowrap; }
   table.grid th:first-child, table.grid td:first-child, table.grid thead th { position: static; }
   .neg { color: #b00000 !important; }
+  .warn { color: #8a5a00 !important; }
+  .pos { color: #0a7a3e !important; }
+  .card, .kpi, table.grid tr { break-inside: avoid; }
+  .printinline { display: inline; }
+  table.grid input, table.grid select { border: none !important; background: transparent !important; padding: 0 !important; appearance: none; -webkit-appearance: none; color: #111; }
 }
 `;
 
