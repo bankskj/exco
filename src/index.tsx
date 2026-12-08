@@ -1862,8 +1862,10 @@ app.get("/app/pipeline", async (c) => {
   }
   const openId = c.req.query("open") ?? null;
   const clientFilter = c.req.query("client")?.trim() || null;
+  const stageRaw = c.req.query("stage");
+  const stageFilter = (COMM_STAGES as readonly string[]).includes(String(stageRaw)) ? (stageRaw as (typeof COMM_STAGES)[number]) : null;
   return c.html(
-    <CommissionsPage deals={deals} linesByDeal={linesByDeal} staffNames={employees.map((e) => e.name)} openId={openId} clientFilter={clientFilter} saved={c.req.query("saved") === "1"} />,
+    <CommissionsPage deals={deals} linesByDeal={linesByDeal} staffNames={employees.map((e) => e.name)} openId={openId} clientFilter={clientFilter} stageFilter={stageFilter} saved={c.req.query("saved") === "1"} />,
   );
 });
 

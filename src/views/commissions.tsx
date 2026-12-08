@@ -1,6 +1,6 @@
 import type { FC } from "hono/jsx";
 import { Layout, DateField } from "./layout";
-import { type Commission, type CommissionLine, COMM_STAGES, STAGE_LABEL, TX_TYPES, commissionOf } from "../data/commissions";
+import { type Commission, type CommissionLine, type CommStage, COMM_STAGES, STAGE_LABEL, TX_TYPES, commissionOf } from "../data/commissions";
 import { formatZAR } from "../lib/money";
 import { formatDMY } from "../lib/period";
 import { AsAt } from "./layout";
@@ -27,8 +27,20 @@ export const CommissionsPage: FC<{
   staffNames: string[];
   openId: string | null;
   clientFilter: string | null;
+  stageFilter: CommStage | null;
   saved?: boolean;
-}> = ({ deals, linesByDeal, staffNames, openId, clientFilter, saved }) => {
+}> = ({ deals, linesByDeal, staffNames, openId, clientFilter, stageFilter, saved }) => {
+  // Filter links keep the other filter: client and stage combine.
+  const href = (o: { client?: string | null; stage?: string | null; open?: string | null }) => {
+    const q = new URLSearchParams();
+    const cl = o.client === undefined ? clientFilter : o.client;
+    const st = o.stage === undefined ? stageFilter : o.stage;
+    if (cl) q.set("client", cl);
+    if (st) q.set("stage", st);
+    if (o.open) q.set("open", o.open);
+    const qs = q.toString();
+    return qs ? `/app/pipeline?${qs}` : "/app/pipeline";
+  };
   const totalsOf = (d: Commission): CommTotals => {
     const lines = linesByDeal.get(d.id) ?? [];
     const invoiced = lines.reduce((s, l) => s + l.invoice, 0);
@@ -38,7 +50,10 @@ export const CommissionsPage: FC<{
   };
   // Deal value: invoice nett where captured, else the ledger's invoiced total.
   const valueOf = (d: Commission): number => d.invoice_nett ?? (linesByDeal.get(d.id) ?? []).reduce((s, l) => s + l.invoice, 0);
-  const visibleDeals = clientFilter ? deals.filter((d) => (d.client ?? "") === clientFilter) : deals;
+  const clientKey = (d: Commission) => d.client?.trim() || "(no client)";
+  const byClientFilter = clientFilter ? deals.filter((d) => clientKey(d) === clientFilter) : deals;
+  const byStageFilter = stageFilter ? deals.filter((d) => d.stage === stageFilter) : deals;
+  const visibleDeals = stageFilter ? byClientFilter.filter((d) => d.stage === stageFilter) : byClientFilter;
   const all = visibleDeals.map((d) => ({ d, t: totalsOf(d) }));
   const totInvoiced = all.reduce((s, x) => s + x.t.invoiced, 0);
   const totPaid = all.reduce((s, x) => s + x.t.paid, 0);
@@ -55,10 +70,17 @@ export const CommissionsPage: FC<{
   const stPo = stageStat("po");
   const stInvoice = stageStat("invoice");
   const stPaid = (() => { const a = stageStat("paid"), b = stageStat("commpaid"); return { n: a.n + b.n, v: a.v + b.v }; })();
-  // Client breakdown (always across all deals)
+  // Facets: client chips count the stage-filtered deals, stage chips the client-filtered ones.
+  const byStage = new Map<string, { n: number; v: number }>();
+  for (const d of byClientFilter) {
+    const cur = byStage.get(d.stage) ?? { n: 0, v: 0 };
+    cur.n++;
+    cur.v += valueOf(d);
+    byStage.set(d.stage, cur);
+  }
   const byClient = new Map<string, { n: number; v: number }>();
-  for (const d of deals) {
-    const key = d.client?.trim() || "(no client)";
+  for (const d of byStageFilter) {
+    const key = clientKey(d);
     const cur = byClient.get(key) ?? { n: 0, v: 0 };
     cur.n++;
     cur.v += valueOf(d);
@@ -106,12 +128,33 @@ export const CommissionsPage: FC<{
 
         <div class="card section-block">
           <div class="row spread">
+            <h3 style="margin:0">By stage — click to filter</h3>
+            {stageFilter ? <a class="btn btn-sm" href={href({ stage: null })}>✕ Clear stage: {STAGE_LABEL[stageFilter]}</a> : null}
+          </div>
+          <div class="row" style="gap:10px;flex-wrap:wrap;margin-top:12px">
+            <a class={`btn btn-sm${stageFilter == null ? " btn-primary" : ""}`} href={href({ stage: null })}>
+              All · {formatZAR(byClientFilter.reduce((s, d) => s + valueOf(d), 0))} <span class="muted">({byClientFilter.length})</span>
+            </a>
+            {COMM_STAGES.map((stg) => {
+              const st = byStage.get(stg) ?? { n: 0, v: 0 };
+              return (
+                <a class={`btn btn-sm${stageFilter === stg ? " btn-primary" : ""}`} href={href({ stage: stageFilter === stg ? null : stg })}
+                  style={st.n === 0 && stageFilter !== stg ? "opacity:.45" : ""}>
+                  {STAGE_LABEL[stg]} · {formatZAR(st.v)} <span class="muted">({st.n})</span>
+                </a>
+              );
+            })}
+          </div>
+        </div>
+
+        <div class="card section-block">
+          <div class="row spread">
             <h3 style="margin:0">By client — click to filter</h3>
-            {clientFilter ? <a class="btn btn-sm" href="/app/pipeline">✕ Clear filter: {clientFilter}</a> : null}
+            {clientFilter ? <a class="btn btn-sm" href={href({ client: null })}>✕ Clear client: {clientFilter}</a> : null}
           </div>
           <div class="row" style="gap:10px;flex-wrap:wrap;margin-top:12px">
             {[...byClient.entries()].sort((a, b) => b[1].v - a[1].v).map(([name, st]) => (
-              <a class={`btn btn-sm${clientFilter === name ? " btn-primary" : ""}`} href={clientFilter === name ? "/app/accounts/deals" : `/app/pipeline?client=${encodeURIComponent(name)}`}>
+              <a class={`btn btn-sm${clientFilter === name ? " btn-primary" : ""}`} href={href({ client: clientFilter === name ? null : name })}>
                 {name} · {formatZAR(st.v)} <span class="muted">({st.n})</span>
               </a>
             ))}
@@ -145,7 +188,7 @@ export const CommissionsPage: FC<{
                   <>
                   <tr style={openId === d.id ? "background:rgba(79,140,255,.08)" : ""}>
                     <td style="text-align:left">
-                      <a href={openId === d.id ? "/app/accounts/deals" : `/app/pipeline?open=${d.id}`} style="font-weight:600">
+                      <a href={href({ open: openId === d.id ? null : d.id })} style="font-weight:600">
                         {d.allocation} <span class="muted" style="font-size:10px">{openId === d.id ? "▲" : "▼"}</span>
                       </a>
                     </td>
