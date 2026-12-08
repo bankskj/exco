@@ -795,13 +795,19 @@ async function loadDerived(env: Bindings, basis: "cash" | "accrual" = "cash") {
   // invoice landing in that month (open or paid) — the invoice counts instead.
   // The typed value stays saved; it is only ignored while the invoice exists.
   const salesForMatch = await listSalesForMatching(env.DB);
-  const replaced = invoiceReplacements(
+  const { full: replaced, partial: reduced } = invoiceReplacements(
     adjRows.filter((r) => r.kind === "income"),
     salesForMatch,
     new Date().toISOString().slice(0, 7),
   );
   for (const [rowId, months] of replaced) {
     for (const m of months.keys()) adjById.get(rowId)?.values.delete(m);
+  }
+  // Smaller invoices only take their own value off the typed amount.
+  for (const [rowId, months] of reduced) {
+    const vals = adjById.get(rowId)?.values;
+    if (!vals) continue;
+    for (const [m, r] of months) vals.set(m, Math.max(0, (vals.get(m) ?? 0) - r.excl));
   }
   // Deals pipeline: unpaid, forecast-included deals with an expected payment date land as forecast income.
   const deals = await listCommissions(env.DB);
@@ -928,7 +934,7 @@ async function loadDerived(env: Bindings, basis: "cash" | "accrual" = "cash") {
   const nowMonth2 = new Date().toISOString().slice(0, 7);
   const bankToday = cf.columns.find((col) => col.month === nowMonth2)?.balance ?? cf.kpis.currentCash;
   const position = { bankToday, debtorsDue, revolving, month: nowMonth2 };
-  return { settings, cf, actuals, syncNote, overrideCats, adjCats, entries, collections, position, dealValues, dealCommValues, deals, facilityLimit, lastSync, payrollEmps, payrollEntries, allExpenses, scheduled, replaced, xeroAnchor };
+  return { settings, cf, actuals, syncNote, overrideCats, adjCats, entries, collections, position, dealValues, dealCommValues, deals, facilityLimit, lastSync, payrollEmps, payrollEntries, allExpenses, scheduled, replaced, reduced, xeroAnchor };
 }
 
 /** Inputs for the walk-away balance: Xero bank position, this month's payroll, average monthly expenses. */
@@ -1009,7 +1015,7 @@ app.get("/app/finance/forecast", async (c) => {
     }
   }
   const { derived, snapshot } = await loadSnapshot(c.env);
-  const { settings, cf, overrideCats, adjCats, entries, dealValues, dealCommValues, scheduled, replaced } = derived;
+  const { settings, cf, overrideCats, adjCats, entries, dealValues, dealCommValues, scheduled, replaced, reduced } = derived;
   const map: EntryMap = new Map();
   for (const e of entries) {
     if (!map.has(e.category_id)) map.set(e.category_id, new Map());
@@ -1029,7 +1035,7 @@ app.get("/app/finance/forecast", async (c) => {
     : undefined;
   return c.html(
     <ForecastPage cf={cf} settings={settings} overrideCats={overrideCats} adjCats={adjCats} entries={map}
-      dealValues={dealValues} dealCommValues={dealCommValues} currentMonth={scheduled.coveredFrom} replaced={replaced} boundary={settings.actuals_through} tab={tab}
+      dealValues={dealValues} dealCommValues={dealCommValues} currentMonth={scheduled.coveredFrom} replaced={replaced} reduced={reduced} boundary={settings.actuals_through} tab={tab}
       facility={{ used: snapshot.facility.used, limit: snapshot.facility.limit }} bankEstimate={snapshot.cash.bankEstimate}
       lastSync={derived.lastSync ? formatDMYTime(derived.lastSync) : null}
       line={c.req.query("line")} saved={c.req.query("saved") === "1"} debits={debits} xeroAnchor={derived.xeroAnchor} />,

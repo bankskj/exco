@@ -45,6 +45,7 @@ export const ForecastPage: FC<{
   dealCommValues?: Map<string, number>; // commission owed to staff on those deals (read-only cost)
   currentMonth: string; // from here on, income comes from real data only (no trend guess)
   replaced?: Map<string, Map<string, string>>; // manual income row → month → Xero invoice that replaced the typed value
+  reduced?: Map<string, Map<string, { refs: string; excl: number }>>; // smaller invoices that only take their value off the typed amount
   boundary: string;
   tab: ForecastTab;
   facility: { used: number; limit: number | null };
@@ -55,7 +56,7 @@ export const ForecastPage: FC<{
   debits?: { orders: DebitOrder[]; month: string; today: string }; // Debit orders tab
   /** Set when the opening balance comes from the Xero bank position rather than the typed fields. */
   xeroAnchor?: { date: string; balance: number; monthToDate: number; month: string } | null;
-}> = ({ cf, settings, overrideCats, adjCats, entries, dealValues, dealCommValues, currentMonth, replaced, boundary, tab, facility, bankEstimate, lastSync, line, saved, debits, xeroAnchor }) => {
+}> = ({ cf, settings, overrideCats, adjCats, entries, dealValues, dealCommValues, currentMonth, replaced, reduced, boundary, tab, facility, bankEstimate, lastSync, line, saved, debits, xeroAnchor }) => {
   // Show the boundary FY's actual months (read-only context) before the editable forecast months.
   const actualMonths = cf.columns
     .filter((c) => !c.isForecast && fiscalYearOf(c.month) === fiscalYearOf(boundary))
@@ -283,11 +284,13 @@ export const ForecastPage: FC<{
                         {months.map((m) => {
                           const v = entries.get(cat.id)?.get(m);
                           const inv = replaced?.get(cat.id)?.get(m);
+                          const part = reduced?.get(cat.id)?.get(m);
                           return (
                             <td title={inv ? `Not counted: Xero invoice ${inv} for this customer lands in this month and counts under Open invoices instead.` : undefined}>
                               <input type="text" inputmode="decimal" name={`e_${cat.id}_${m}`} value={v ? String(v.amount) : ""} autocomplete="off"
                                 style={inv ? "text-decoration:line-through;opacity:.55" : undefined} />
                               {inv ? <span class="cellhint"> invoiced · {inv}</span> : null}
+                              {part ? <span class="cellhint" title={`Xero ${part.refs} (excl VAT) for this customer lands this month and counts under Open invoices; only the rest of the typed amount is added.`}> less {formatZAR(part.excl)} invoiced · {part.refs}</span> : null}
                             </td>
                           );
                         })}

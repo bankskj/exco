@@ -122,12 +122,12 @@ export async function salesReceivedInMonth(db: D1Database, month: string): Promi
   return sum;
 }
 
-export type SaleForMatch = { contact: string; reference: string | null; txn_date: string; due_date: string | null; status: string; amount_due: number };
+export type SaleForMatch = { contact: string; reference: string | null; txn_date: string; due_date: string | null; status: string; amount_due: number; sub_total: number };
 
 /** Approved sales invoices (open or paid) with their due dates. */
 export async function listSalesForMatching(db: D1Database): Promise<SaleForMatch[]> {
   const { results } = await db
-    .prepare("SELECT contact, reference, txn_date, due_date, status, amount_due FROM xero_txns WHERE kind = 'sale' AND status IN ('AUTHORISED','PAID')")
+    .prepare("SELECT contact, reference, txn_date, due_date, status, amount_due, sub_total FROM xero_txns WHERE kind = 'sale' AND status IN ('AUTHORISED','PAID')")
     .all<SaleForMatch>();
   return results ?? [];
 }
@@ -155,8 +155,9 @@ export function invoiceReplacements(
   rows: { id: string; name: string; values: Map<string, number> }[],
   sales: SaleForMatch[],
   currentMonth: string,
-): Map<string, Map<string, string>> {
-  const out = new Map<string, Map<string, string>>();
+): { full: Map<string, Map<string, string>>; partial: Map<string, Map<string, { refs: string; excl: number }>> } {
+  // Invoices per row and landing month, excl VAT (typed amounts are excl VAT).
+  const hits = new Map<string, Map<string, { refs: string[]; excl: number }>>();
   for (const row of rows) {
     const key = rowCustomerKey(row.name);
     if (!key || row.values.size === 0) continue;
@@ -166,11 +167,32 @@ export function invoiceReplacements(
       const due = (s.due_date ?? s.txn_date).slice(0, 7);
       const month = s.status === "AUTHORISED" && s.amount_due > 0 && due < currentMonth ? currentMonth : due;
       if (!row.values.has(month)) continue;
-      if (!out.has(row.id)) out.set(row.id, new Map());
-      out.get(row.id)!.set(month, s.reference ?? "invoice");
+      const byM = hits.get(row.id) ?? new Map();
+      const h = byM.get(month) ?? { refs: [], excl: 0 };
+      h.refs.push(s.reference ?? "invoice");
+      h.excl += Number(s.sub_total) || 0;
+      byM.set(month, h);
+      hits.set(row.id, byM);
     }
   }
-  return out;
+  // An invoice covering (nearly) the typed amount replaces it; a smaller one only
+  // takes its own value off — a R 46k invoice must not wipe a R 297k forecast.
+  const full = new Map<string, Map<string, string>>();
+  const partial = new Map<string, Map<string, { refs: string; excl: number }>>();
+  for (const row of rows) {
+    for (const [month, h] of hits.get(row.id) ?? []) {
+      const typed = row.values.get(month) ?? 0;
+      const refs = h.refs.join(", ");
+      if (h.excl >= typed * 0.9) {
+        if (!full.has(row.id)) full.set(row.id, new Map());
+        full.get(row.id)!.set(month, refs);
+      } else {
+        if (!partial.has(row.id)) partial.set(row.id, new Map());
+        partial.get(row.id)!.set(month, { refs, excl: h.excl });
+      }
+    }
+  }
+  return { full, partial };
 }
 
 export type VendorSpendTotal = { contact: string; excl: number; incl: number; vat: number };
