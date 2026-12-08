@@ -89,9 +89,13 @@ export const CommissionsPage: FC<{
 
   // Per-staff commission summary
   const byStaff = new Map<string, number>();
+  const dealsByStaff = new Map<string, number>();
   for (const { d, t } of all) {
     const st = commissionState(d);
-    if (t.commEarned && (st === "earned" || st === "payable")) byStaff.set(d.staff, (byStaff.get(d.staff) ?? 0) + t.commEarned);
+    if (t.commEarned && (st === "earned" || st === "payable")) {
+      byStaff.set(d.staff, (byStaff.get(d.staff) ?? 0) + t.commEarned);
+      dealsByStaff.set(d.staff, (dealsByStaff.get(d.staff) ?? 0) + 1);
+    }
   }
 
   return (
@@ -260,6 +264,7 @@ export const CommissionsPage: FC<{
                   </>
                 ))}
                 {all.length > 0 ? (
+                  <>
                   <tr class="total">
                     <td style="text-align:left">Total · {all.length} deal{all.length === 1 ? "" : "s"}{clientFilter ? ` · ${clientFilter}` : ""}</td>
                     <td></td><td></td><td></td><td></td><td></td><td></td><td></td>
@@ -275,6 +280,20 @@ export const CommissionsPage: FC<{
                     </td>
                     <td></td>
                   </tr>
+                  {[...byStaff.entries()].sort((a, b) => b[1] - a[1]).map(([name, amt]) => {
+                    const n = dealsByStaff.get(name) ?? 0;
+                    return (
+                      <tr>
+                        <td style="text-align:left;padding-left:22px" class="muted">Owed to {name} · {n} deal{n === 1 ? "" : "s"}</td>
+                        <td></td>
+                        <td>{name}</td>
+                        <td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>
+                        <td class="num warn">{formatZAR(amt)}</td>
+                        <td></td>
+                      </tr>
+                    );
+                  })}
+                  </>
                 ) : null}
               </tbody>
             </table>
