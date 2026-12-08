@@ -794,9 +794,10 @@ async function loadDerived(env: Bindings, basis: "cash" | "accrual" = "cash") {
   // A typed income amount for a customer stops counting once Xero has a real
   // invoice landing in that month (open or paid) — the invoice counts instead.
   // The typed value stays saved; it is only ignored while the invoice exists.
+  const salesForMatch = await listSalesForMatching(env.DB);
   const replaced = invoiceReplacements(
     adjRows.filter((r) => r.kind === "income"),
-    await listSalesForMatching(env.DB),
+    salesForMatch,
     new Date().toISOString().slice(0, 7),
   );
   for (const [rowId, months] of replaced) {
@@ -804,9 +805,14 @@ async function loadDerived(env: Bindings, basis: "cash" | "accrual" = "cash") {
   }
   // Deals pipeline: unpaid, forecast-included deals with an expected payment date land as forecast income.
   const deals = await listCommissions(env.DB);
+  // A deal whose invoice is already in Xero is counted by that invoice (open invoices / receipts) —
+  // counting the deal too would double the income.
+  const xeroInvoiceRefs = new Set(salesForMatch.map((x) => String(x.reference ?? "").trim().toUpperCase()).filter(Boolean));
+  const invoicedInXero = (d: { invoice_no?: string | null }) => !!d.invoice_no && xeroInvoiceRefs.has(String(d.invoice_no).trim().toUpperCase());
   const dealValues = new Map<string, number>();
   for (const d of deals) {
     if (isClosedStage(d.stage) || !d.include_forecast || !d.expected_payment || d.invoice_nett == null) continue;
+    if (invoicedInXero(d)) continue;
     const m = d.expected_payment.slice(0, 7);
     dealValues.set(m, (dealValues.get(m) ?? 0) + d.invoice_nett);
   }
