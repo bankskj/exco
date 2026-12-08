@@ -259,6 +259,20 @@ export const CommissionsPage: FC<{
                   ) : null}
                   </>
                 ))}
+                {all.length > 0 ? (
+                  <tr class="total">
+                    <td style="text-align:left">Total · {all.length} deal{all.length === 1 ? "" : "s"}{clientFilter ? ` · ${clientFilter}` : ""}</td>
+                    <td></td><td></td><td></td><td></td><td></td><td></td><td></td>
+                    <td>{stageFilter ? STAGE_LABEL[stageFilter] : "All stages"}</td>
+                    <td></td>
+                    <td class="num">{formatZAR(totInvoiced)}</td>
+                    <td class="num">{formatZAR(totPaid)}</td>
+                    <td class="num">{formatZAR(all.reduce((s2, x) => s2 + (x.d.invoice_nett ?? 0), 0))}</td>
+                    <td></td>
+                    <td class="num">{formatZAR(all.reduce((s2, x) => s2 + (x.t.commEarned ?? 0), 0))}</td>
+                    <td></td>
+                  </tr>
+                ) : null}
               </tbody>
             </table>
           </div>
