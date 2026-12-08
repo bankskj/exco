@@ -48,7 +48,7 @@ import type { DebitOrder } from "./lib/debit_orders";
 import { FinanceOverviewPage } from "./views/finance_overview";
 import { ReceivablesPage, type CustomerRow } from "./views/receivables";
 import { AdminPage, DataQualityPage } from "./views/admin";
-import { buildSnapshot, type Snapshot } from "./lib/metrics";
+import { buildSnapshot, commissionState, type Snapshot } from "./lib/metrics";
 import { buildQualityReport } from "./lib/quality";
 import { buildBillingHealth } from "./data/billing_health";
 import { ActualsPage } from "./views/actuals";
@@ -1993,18 +1993,28 @@ app.get("/app/accounts/deals/export.csv", async (c) => {
     if (!linesByDeal.has(l.commission_id)) linesByDeal.set(l.commission_id, []);
     linesByDeal.get(l.commission_id)!.push(l);
   }
-  const head = ["Deal", "Deal Date", "Staff", "Client", "Quote #", "Invoice #", "Invoice Nett", "Comm %", "Commission", "Stage", "Date", "Reference", "Transaction Type", "Allocation", "PO", "Description", "Payments", "Invoices"];
+  const head = ["Deal", "Deal Date", "Staff", "Client", "Quote #", "Invoice #", "Invoice Nett", "Comm %", "Commission", "Commission Owed", "Stage", "Date", "Reference", "Transaction Type", "Allocation", "PO", "Description", "Payments", "Invoices"];
   const out = [head.join(",")];
+  // Totals count each deal once, though a deal repeats on every ledger line.
+  const tot = { nett: 0, comm: 0, owed: 0, payments: 0, invoices: 0 };
   for (const d of deals) {
+    const comm = commissionOf(d);
+    const st = commissionState(d);
+    const owed = st === "earned" || st === "payable" ? comm ?? 0 : 0; // same rule as the Pipeline page
+    tot.nett += d.invoice_nett ?? 0;
+    tot.comm += comm ?? 0;
+    tot.owed += owed;
     const dealCols = [
       csv(d.allocation), d.deal_date ? formatDMY(d.deal_date) : "", csv(d.staff), csv(d.client ?? ""), csv(d.quote_no ?? ""), csv(d.invoice_no ?? ""),
       d.invoice_nett != null ? d.invoice_nett.toFixed(2) : "", d.comm_pct != null ? String(d.comm_pct) : "",
-      (() => { const v = commissionOf(d); return v != null ? v.toFixed(2) : ""; })(), STAGE_LABEL[d.stage as keyof typeof STAGE_LABEL] ?? d.stage,
+      comm != null ? comm.toFixed(2) : "", owed ? owed.toFixed(2) : "", STAGE_LABEL[d.stage as keyof typeof STAGE_LABEL] ?? d.stage,
     ];
     const dl = [...(linesByDeal.get(d.id) ?? [])].sort((x, y) => (x.tx_date ?? "").localeCompare(y.tx_date ?? ""));
     // Quotes and POs often have no ledger yet — still export the deal itself.
     if (dl.length === 0) out.push([...dealCols, "", "", "", "", csv(d.po_number ?? ""), "", "", ""].join(","));
     for (const l of dl) {
+      tot.payments += l.payment || 0;
+      tot.invoices += l.invoice || 0;
       out.push([
         ...dealCols,
         l.tx_date ? formatDMY(l.tx_date) : "", csv(l.reference ?? ""), csv(l.tx_type ?? ""), csv(l.allocation ?? ""),
@@ -2012,6 +2022,13 @@ app.get("/app/accounts/deals/export.csv", async (c) => {
         l.payment ? l.payment.toFixed(2) : "", l.invoice ? l.invoice.toFixed(2) : "",
       ].join(","));
     }
+  }
+  if (deals.length > 0) {
+    out.push([
+      csv(`Total (${deals.length} deal${deals.length === 1 ? "" : "s"})`), "", "", csv(clientFilter ?? ""), "", "",
+      tot.nett.toFixed(2), "", tot.comm.toFixed(2), tot.owed.toFixed(2), csv(stageFilter ? STAGE_LABEL[stageFilter as keyof typeof STAGE_LABEL] : "All stages"),
+      "", "", "", "", "", "", tot.payments.toFixed(2), tot.invoices.toFixed(2),
+    ].join(","));
   }
   const slug = [stageFilter, clientFilter].filter(Boolean).join("-").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   return csvResponse(c, slug ? `deals-${slug}.csv` : "deals.csv", out.join("\n"));
