@@ -4,7 +4,7 @@ import type { CFCategory } from "../lib/forecast";
 import type { CFSettings } from "../lib/forecast";
 import type { DerivedCashflow } from "../lib/cashflow_engine";
 import { formatZAR } from "../lib/money";
-import { label, shortLabel, fiscalYearOf } from "../lib/period";
+import { label, shortLabel, fiscalYearOf, formatDMY } from "../lib/period";
 import { lineChart } from "../lib/charts";
 import { FinanceTabs } from "./income";
 import { DebitOrdersTab } from "./debit_orders";
@@ -53,7 +53,9 @@ export const ForecastPage: FC<{
   line?: string; // open the details drawer for this row key
   saved?: boolean;
   debits?: { orders: DebitOrder[]; month: string; today: string }; // Debit orders tab
-}> = ({ cf, settings, overrideCats, adjCats, entries, dealValues, dealCommValues, currentMonth, replaced, boundary, tab, facility, bankEstimate, lastSync, line, saved, debits }) => {
+  /** Set when the opening balance comes from the Xero bank position rather than the typed fields. */
+  xeroAnchor?: { date: string; balance: number; monthToDate: number; month: string } | null;
+}> = ({ cf, settings, overrideCats, adjCats, entries, dealValues, dealCommValues, currentMonth, replaced, boundary, tab, facility, bankEstimate, lastSync, line, saved, debits, xeroAnchor }) => {
   // Show the boundary FY's actual months (read-only context) before the editable forecast months.
   const actualMonths = cf.columns
     .filter((c) => !c.isForecast && fiscalYearOf(c.month) === fiscalYearOf(boundary))
@@ -436,9 +438,16 @@ export const ForecastPage: FC<{
 
             <div class="card section-block">
               <h3>Model settings</h3>
+              {xeroAnchor ? (
+                <p class="muted" style="font-size:12px;margin:0 0 10px">
+                  Opening balance comes from Xero: all bank, card and loan accounts net {formatZAR(xeroAnchor.balance)} on {formatDMY(xeroAnchor.date)}, less{" "}
+                  {formatZAR(xeroAnchor.monthToDate)} cash movement so far in {label(xeroAnchor.month)} = {formatZAR(settings.opening_balance)} at the start of {label(xeroAnchor.month)}.
+                  It refreshes on every Xero sync; the two opening fields below are only used if Xero balances are unavailable.
+                </p>
+              ) : null}
               <form method="post" action="/app/accounts/settings" class="formgrid">
-                <div><label>Opening cash balance (bank statement)</label><input type="text" inputmode="decimal" name="opening_balance" value={String(settings.opening_balance)} /></div>
-                <div><label>Opening month (YYYY-MM)</label><input type="text" name="opening_period" value={settings.opening_period} /></div>
+                <div><label>Opening cash balance (bank statement)</label><input type="text" inputmode="decimal" name="opening_balance" value={String(xeroAnchor ? "" : settings.opening_balance)} placeholder={xeroAnchor ? "from Xero" : ""} /></div>
+                <div><label>Opening month (YYYY-MM)</label><input type="text" name="opening_period" value={xeroAnchor ? "" : settings.opening_period} placeholder={xeroAnchor ? "from Xero" : ""} /></div>
                 <div><label>Forecast horizon (months)</label><input type="number" name="horizon_months" value={String(settings.horizon_months)} /></div>
                 <div><label>Facility used (R)</label><input type="text" inputmode="decimal" name="revolving_owed" value={String(facility.used)} /></div>
                 <div><label>Facility limit (R)</label><input type="text" inputmode="decimal" name="facility_limit" value={facility.limit != null ? String(facility.limit) : ""} placeholder="e.g. 250 000" /></div>

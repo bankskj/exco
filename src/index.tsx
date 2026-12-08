@@ -709,7 +709,7 @@ const OVERRIDE_GRP = "__override__";
 const OVERRIDE_NAMES = ["Income", "People", "Other expenses"];
 
 async function loadDerived(env: Bindings, basis: "cash" | "accrual" = "cash") {
-  const [settings, actuals, payrollEntries, payrollEmps, allExpenses, categories, entries, synced] = await Promise.all([
+  const [settingsStored, actuals, payrollEntries, payrollEmps, allExpenses, categories, entries, synced] = await Promise.all([
     getSettings(env.DB),
     listCfActuals(env.DB),
     listPayrollEntries(env.DB),
@@ -719,6 +719,26 @@ async function loadDerived(env: Bindings, basis: "cash" | "accrual" = "cash") {
     listEntries(env.DB),
     getMeta(env.DB, "cf_actuals_synced"),
   ]);
+  // Anchor the forecast to the actual Xero bank position (last sync) instead of a typed statement balance.
+  // Xero gives the balance TODAY; the engine wants the balance at the START of the anchor month, so the
+  // month's cash movement so far (Xero cash P&L, month to date) is taken back out. The full-month
+  // forecast for the current month then lands on today's balance plus what is still to come.
+  let settings = settingsStored;
+  let xeroAnchor: { date: string; balance: number; monthToDate: number; month: string } | null = null;
+  try {
+    const raw = await getMeta(env.DB, "bank_position");
+    const pos = raw ? (JSON.parse(raw) as BankPosition) : null;
+    if (pos && pos.date) {
+      const m = pos.date.slice(0, 7);
+      const net = [...pos.accounts, ...pos.loans].reduce((t, l) => t + l.balance, 0);
+      const a = actuals.get(m);
+      const mtd = a ? a.income - a.staff - a.dev - a.other : 0;
+      settings = { ...settingsStored, opening_period: m, opening_balance: Math.round((net - mtd) * 100) / 100 };
+      xeroAnchor = { date: pos.date, balance: net, monthToDate: mtd, month: m };
+    }
+  } catch {
+    xeroAnchor = null;
+  }
   // Total payroll gross by month — the grid covers salaried staff AND the
   // contractors/freelancers who appear in Xero as Developer/Contractor bills.
   // Months after an employee's inactive date don't count.
@@ -902,7 +922,7 @@ async function loadDerived(env: Bindings, basis: "cash" | "accrual" = "cash") {
   const nowMonth2 = new Date().toISOString().slice(0, 7);
   const bankToday = cf.columns.find((col) => col.month === nowMonth2)?.balance ?? cf.kpis.currentCash;
   const position = { bankToday, debtorsDue, revolving, month: nowMonth2 };
-  return { settings, cf, actuals, syncNote, overrideCats, adjCats, entries, collections, position, dealValues, dealCommValues, deals, facilityLimit, lastSync, payrollEmps, payrollEntries, allExpenses, scheduled, replaced };
+  return { settings, cf, actuals, syncNote, overrideCats, adjCats, entries, collections, position, dealValues, dealCommValues, deals, facilityLimit, lastSync, payrollEmps, payrollEntries, allExpenses, scheduled, replaced, xeroAnchor };
 }
 
 /** Inputs for the walk-away balance: Xero bank position, this month's payroll, average monthly expenses. */
@@ -938,8 +958,12 @@ async function walkAwayInputs(env: Bindings, derived: { actuals: Map<string, CfA
     amount: done.length ? done.reduce((t, m) => t + derived.actuals.get(m)!.other, 0) / done.length : 0,
     months: done,
   };
+  // VAT owed to SARS: the VAT liability lines of the same Balance Sheet pull (fallback: the VAT sync figure).
+  const vatLines = bank?.otherLiabilities.filter((l) => /\bVAT\b|value[- ]added tax/i.test(l.name) && !/provision|adjust|opening/i.test(l.name)) ?? [];
   const vatRaw = await getMeta(env.DB, "vat_owing");
-  const vatOwing = vatRaw != null && vatRaw !== "" && !(await getMeta(env.DB, "vat_error")) ? Number(vatRaw) || 0 : null;
+  const vatOwing = vatLines.length
+    ? -vatLines.reduce((t, l) => t + l.balance, 0)
+    : vatRaw != null && vatRaw !== "" && !(await getMeta(env.DB, "vat_error")) ? Number(vatRaw) || 0 : null;
   return { bank, bankError, payroll, avgExpenses, vatOwing };
 }
 
@@ -1002,7 +1026,7 @@ app.get("/app/finance/forecast", async (c) => {
       dealValues={dealValues} dealCommValues={dealCommValues} currentMonth={scheduled.coveredFrom} replaced={replaced} boundary={settings.actuals_through} tab={tab}
       facility={{ used: snapshot.facility.used, limit: snapshot.facility.limit }} bankEstimate={snapshot.cash.bankEstimate}
       lastSync={derived.lastSync ? formatDMYTime(derived.lastSync) : null}
-      line={c.req.query("line")} saved={c.req.query("saved") === "1"} debits={debits} />,
+      line={c.req.query("line")} saved={c.req.query("saved") === "1"} debits={debits} xeroAnchor={derived.xeroAnchor} />,
   );
 });
 
@@ -1111,7 +1135,8 @@ app.post("/app/accounts/settings", async (c) => {
   };
   const s = await getSettings(c.env.DB);
   await saveSettings(c.env.DB, {
-    opening_balance: parseMoney(String(b.opening_balance ?? s.opening_balance)),
+    // Blank (the Xero-anchored form) keeps the stored fallback value.
+    opening_balance: String(b.opening_balance ?? "").trim() === "" ? s.opening_balance : parseMoney(String(b.opening_balance)),
     opening_period: isPeriod(String(b.opening_period)) ? String(b.opening_period) : s.opening_period,
     actuals_through: isPeriod(String(b.actuals_through)) ? String(b.actuals_through) : s.actuals_through,
     horizon_months: Math.max(1, Math.min(60, n(b.horizon_months, s.horizon_months))),

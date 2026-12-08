@@ -65,9 +65,10 @@ export const CashLiquidityPage: FC<{
   const owedOnAccounts = bank ? -bankLines.filter((l) => l.balance < 0).reduce((t, l) => t + l.balance, 0) : facility.used;
   const payroll = walk?.payroll.amount ?? 0;
   const avgExp = walk?.avgExpenses.amount ?? 0;
+  const vat = walk?.vatOwing ?? 0;
   const walkAway = bank
-    ? bankNet + receivablesOutstanding - commissionOwed - payroll - avgExp
-    : bankEstimate + receivablesOutstanding - facility.used - commissionOwed - payroll - avgExp;
+    ? bankNet + receivablesOutstanding - commissionOwed - payroll - avgExp - vat
+    : bankEstimate + receivablesOutstanding - facility.used - commissionOwed - payroll - avgExp - vat;
   const bankAsAt = bank ? formatDMY(bank.date) : null;
   const inFy = (m: string) => fy == null || fiscalYearOf(m) === fy;
   const visible = cf.columns.filter((c) => inFy(c.month));
@@ -135,8 +136,8 @@ export const CashLiquidityPage: FC<{
             sub="expected receipts − expected payments"
             info="The next forecast month's net cash movement, from the Forecast model." />
           <Kpi label="Walk-away balance" badge="estimate" value={formatZAR(walkAway)} tone={walkAway < 0 ? "neg" : "pos"}
-            sub="bank net + invoices owed − commission − this month's payroll − average expenses"
-            info="Where we'd stand if every bank, card, overdraft and loan account was brought to zero, every customer invoice collected, commission paid, staff paid at month end and one average month of expenses paid. The full calculation is at the bottom of this page." />
+            sub="bank net + invoices owed − commission − payroll − average expenses − VAT"
+            info="Where we'd stand if every bank, card, overdraft and loan account was brought to zero, every customer invoice collected, commission paid, staff paid at month end and one average month of expenses and the VAT owed to SARS paid. The full calculation is at the bottom of this page." />
         </div>
 
         <div class="card section-block">
@@ -239,13 +240,9 @@ export const CashLiquidityPage: FC<{
             <div class="kpi"><div class="k-label">− Commission owed to staff</div><div class="k-value neg">{formatZAR(commissionOwed)}</div><div class="k-sub muted"><a href="/app/pipeline">invoiced/paid deals</a></div></div>
             <div class="kpi"><div class="k-label">− Staff pay, end of this month</div><div class="k-value neg">{formatZAR(payroll)}</div><div class="k-sub muted">{walk?.payroll.month ? (walk.payroll.current ? `gross, ${label(walk.payroll.month)} payroll` : `gross — ${label(walk.payroll.month)} payroll (this month not fully captured yet)`) : "no payroll captured"}</div></div>
             <div class="kpi"><div class="k-label">− Average month of expenses</div><div class="k-value neg">{formatZAR(avgExp)}</div><div class="k-sub muted">{walk?.avgExpenses.months.length ? `Xero cash P&L excl. staff & developer accounts (in payroll), avg of ${walk.avgExpenses.months.map((m) => label(m)).join(", ")}` : "no actuals yet"}</div></div>
-            <div class="kpi"><div class="k-label">= Walk-away balance</div><div class={`k-value ${walkAway < 0 ? "neg" : "pos"}`}>{formatZAR(walkAway)}</div><div class="k-sub muted">all accounts at zero, debtors collected, commission, staff and a month's expenses paid</div></div>
+            <div class="kpi"><div class="k-label">− VAT owed to SARS</div><div class={`k-value ${vat > 0 ? "neg" : "pos"}`}>{formatZAR(vat)}</div><div class="k-sub muted">{walk?.vatOwing == null ? "run a Xero sync for the VAT balance" : vat < 0 ? "refund due (Xero VAT accounts)" : "Xero VAT Payable, same sync"}</div></div>
+            <div class="kpi"><div class="k-label">= Walk-away balance</div><div class={`k-value ${walkAway < 0 ? "neg" : "pos"}`}>{formatZAR(walkAway)}</div><div class="k-sub muted">all accounts at zero, debtors collected, commission, staff, VAT and a month's expenses paid</div></div>
           </div>
-          {walk?.vatOwing ? (
-            <p class="muted" style="margin:10px 0 0;font-size:12px">
-              Not included: VAT owed to SARS {formatZAR(walk.vatOwing)} (Xero VAT control). Taking it off would leave {formatZAR(walkAway - walk.vatOwing)}.
-            </p>
-          ) : null}
         </div>
       </div>
     </Layout>

@@ -727,21 +727,26 @@ export async function fetchVatOwing(accessToken: string, tenantId: string): Prom
   const data = (await res.json()) as any;
   let amount = 0;
   const accounts: string[] = [];
-  const walk = (rows: any[]) => {
+  // Liability VAT accounts add (owing); asset VAT accounts subtract (refund due).
+  // Opening-balance / adjustment and provision accounts are not VAT owed.
+  const walk = (rows: any[], liability: boolean) => {
     for (const r of rows ?? []) {
-      if (r.Rows) walk(r.Rows);
+      if (r.RowType === "Section" || r.Rows) {
+        walk(r.Rows ?? [], liability || /liabilit/i.test(String(r.Title ?? "")));
+        continue;
+      }
       const cells = r.Cells ?? [];
       const name = String(cells[0]?.Value ?? "");
-      if (/\bVAT\b|value[- ]added tax/i.test(name) && !/provision/i.test(name)) {
+      if (/\bVAT\b|value[- ]added tax/i.test(name) && !/provision|adjust|opening/i.test(name)) {
         const v = Number(cells[1]?.Value ?? 0);
         if (Number.isFinite(v) && v !== 0) {
-          amount += v;
+          amount += liability ? v : -v;
           accounts.push(name.trim());
         }
       }
     }
   };
-  walk(data.Reports?.[0]?.Rows ?? []);
+  walk(data.Reports?.[0]?.Rows ?? [], false);
   return { amount, accounts };
 }
 
