@@ -3417,6 +3417,7 @@ app.get("/app/costs", async (c) => {
       openSplit={c.req.query("split") ?? null}
       accounts={accounts}
       acct={acct}
+      msg={c.req.query("msg") ?? null}
     />,
   );
 });
@@ -3547,6 +3548,38 @@ app.post("/app/costs/assign", async (c) => {
     }
   }
   return costsBack(c, b);
+});
+
+// Bulk: every line of one account in the window that is falling to General
+// Sales (Unassigned / Unmatched staff) moves to the Shared Overhead pool.
+// Lines on a rule, already assigned or excluded are left alone; lines in a
+// closed period are skipped.
+app.post("/app/costs/bulk-overhead", async (c) => {
+  const b = await c.req.parseBody();
+  const pKey = billingPeriodKey(String(b.p ?? ""));
+  const acct = String(b.acct ?? "");
+  const back = (msg: string) =>
+    c.redirect(`/app/costs?p=${pKey}&tab=all&acct=${encodeURIComponent(acct)}&msg=${encodeURIComponent(msg)}`);
+  if (!acct) return c.redirect(`/app/costs?p=${pKey}&tab=all`);
+  const { months } = billingWindow(pKey);
+  const { rows } = await buildCostInbox(c.env.DB, months);
+  const todo = rows.filter((r) => matchesAcct(r, acct) && (r.queue === "unassigned" || r.queue === "unmatched"));
+  const actor = (await getActor(c)) ?? "";
+  const split = parseSplitTarget("overhead", 100);
+  let moved = 0, movedC = 0, skipped = 0;
+  for (const r of todo) {
+    try {
+      await setCostSplits(c.env.DB, r.id, [split], actor);
+      moved++;
+      movedC += r.amountC;
+    } catch {
+      skipped++;
+    }
+  }
+  return back(
+    `Moved ${moved} line(s) of account ${acct} (${formatZAR(Math.round(movedC / 100))}) to Shared Overhead.` +
+      (skipped ? ` ${skipped} line(s) skipped — their month is closed.` : ""),
+  );
 });
 
 app.post("/app/costs/split", async (c) => {

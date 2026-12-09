@@ -49,6 +49,7 @@ export type CostInboxPageProps = {
   /** Account codes in the window (All lines filter) and the one selected. */
   accounts: CostAccountOption[];
   acct: string | null;
+  msg?: string | null;
   periodKey: BillingPeriodKey;
   periodLabel: string;
   tab: CostInboxTab;
@@ -102,6 +103,7 @@ export const CostInboxPage: FC<CostInboxPageProps> = ({
   openSplit,
   accounts,
   acct,
+  msg,
 }) => {
   const acctQS = acct ? `&acct=${encodeURIComponent(acct)}` : "";
   const base = `/app/costs?p=${periodKey}&tab=${tab}${acctQS}`;
@@ -113,6 +115,8 @@ export const CostInboxPage: FC<CostInboxPageProps> = ({
     q.n++; q.c += l.amountC;
     byQueue.set(l.queue, q);
   }
+  const generalN = (byQueue.get("unassigned")?.n ?? 0) + (byQueue.get("unmatched")?.n ?? 0);
+  const generalC = (byQueue.get("unassigned")?.c ?? 0) + (byQueue.get("unmatched")?.c ?? 0);
   const total = lines.reduce((s, l) => s + l.amountC, 0);
   return (
     <Layout title="Cost inbox" authed section="clients" wide>
@@ -172,6 +176,18 @@ export const CostInboxPage: FC<CostInboxPageProps> = ({
             ) : null}
           </form>
         ) : null}
+        {tab === "all" && acct && generalN > 0 ? (
+          <form method="post" action="/app/costs/bulk-overhead" class="row" style="gap:10px;align-items:center;margin-top:10px"
+            onsubmit={`return confirm('Move ${generalN} line(s) of account ${acct.replace(/'/g, "")} (${R(generalC)}) from General Sales to Shared Overhead?')`}>
+            <input type="hidden" name="p" value={periodKey} />
+            <input type="hidden" name="acct" value={acct} />
+            <button class="btn btn-sm btn-primary" type="submit">
+              Move {generalN} line(s) going to General ({R(generalC)}) → Shared Overhead
+            </button>
+            <span class="muted" style="font-size:12px">Only Unassigned / Unmatched lines in {periodLabel}; rule-based, assigned and excluded lines stay as they are.</span>
+          </form>
+        ) : null}
+        {msg ? <div class="callout" style="margin-top:12px">{msg}</div> : null}
 
         {/* The bulk bar is its own form; row checkboxes reference it via form="bulkform". */}
         <form id="bulkform" method="post" action="/app/costs/assign" class="row section-block" style="gap:10px">
