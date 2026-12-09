@@ -3308,13 +3308,13 @@ app.post("/app/allocations/clear", async (c) => {
 
 // ---- Cost inbox ---------------------------------------------------------------
 
-const COST_TABS: CostInboxTab[] = ["unassigned", "unmatched", "byrule", "assigned", "overhead", "excluded"];
+const COST_TABS: CostInboxTab[] = ["all", "unassigned", "unmatched", "byrule", "assigned", "overhead", "excluded"];
+const QUEUE_LABEL: Record<Exclude<CostInboxTab, "all">, string> = {
+  unassigned: "Unassigned", unmatched: "Unmatched staff", byrule: "By rule", assigned: "Assigned", overhead: "Overhead", excluded: "Excluded",
+};
 
-app.get("/app/costs", async (c) => {
-  const db = c.env.DB;
-  const pKey = billingPeriodKey(c.req.query("p"));
-  const tab = (COST_TABS as string[]).includes(String(c.req.query("tab"))) ? (String(c.req.query("tab")) as CostInboxTab) : "unassigned";
-  const { months, label: periodLabel } = billingWindow(pKey);
+/** Every cost line in the window, classified into its inbox queue. */
+async function buildCostInbox(db: D1Database, months: string[]) {
   const [lines, rules, targets, employees] = await Promise.all([
     listCostLinesForPeriods(db, months),
     listRules(db),
@@ -3334,7 +3334,8 @@ app.get("/app/costs", async (c) => {
           : targetLabel.get(s.projectId ?? "") ?? "project";
   // Mirrors the engine's classification order exactly: excluded, manual
   // splits, rules, payee match, people-unmatched, treatment defaults.
-  const classify = (l: CostLineView): { tab: CostInboxTab; target: string; ruleName: string | null } => {
+  type Queue = Exclude<CostInboxTab, "all">;
+  const classify = (l: CostLineView): { tab: Queue; target: string; ruleName: string | null } => {
     if (l.treatment === "excluded") return { tab: "excluded", target: "Excluded (account treatment)", ruleName: null };
     if (l.splits.length) {
       if (l.splits.every((s) => s.targetKind === "excluded")) return { tab: "excluded", target: "Excluded (manual)", ruleName: null };
@@ -3351,12 +3352,12 @@ app.get("/app/costs", async (c) => {
     if (l.treatment === "direct") return { tab: "unassigned", target: "Unassigned → General Sales", ruleName: null };
     return { tab: "overhead", target: "Shared Overhead pool", ruleName: null };
   };
-  const counts: Record<CostInboxTab, number> = { unassigned: 0, unmatched: 0, byrule: 0, assigned: 0, overhead: 0, excluded: 0 };
+  const counts: Record<CostInboxTab, number> = { all: 0, unassigned: 0, unmatched: 0, byrule: 0, assigned: 0, overhead: 0, excluded: 0 };
   const rows: CostInboxLine[] = [];
   for (const l of lines) {
     const k = classify(l);
     counts[k.tab]++;
-    if (k.tab !== tab) continue;
+    counts.all++;
     rows.push({
       id: l.id,
       txnDate: l.txnDate,
@@ -3371,8 +3372,22 @@ app.get("/app/costs", async (c) => {
       employeeName: l.employeeName,
       hasSplits: l.splits.length > 0,
       ruleName: k.ruleName,
+      queue: k.tab,
     });
   }
+  return { counts, rows, selectTargets, employees };
+}
+
+const costTabOf = (v: string | undefined, dflt: CostInboxTab): CostInboxTab =>
+  (COST_TABS as string[]).includes(String(v)) ? (String(v) as CostInboxTab) : dflt;
+
+app.get("/app/costs", async (c) => {
+  const db = c.env.DB;
+  const pKey = billingPeriodKey(c.req.query("p"));
+  const tab = costTabOf(c.req.query("tab"), "unassigned");
+  const { months, label: periodLabel } = billingWindow(pKey);
+  const { counts, rows: all, selectTargets, employees } = await buildCostInbox(db, months);
+  const rows = tab === "all" ? all : all.filter((r) => r.queue === tab);
   rows.sort((a, b) => Math.abs(b.amountC) - Math.abs(a.amountC));
   return c.html(
     <CostInboxPage
@@ -3386,6 +3401,31 @@ app.get("/app/costs", async (c) => {
       openSplit={c.req.query("split") ?? null}
     />,
   );
+});
+
+// Every line in the window (or one queue) as CSV, with queue, account and target.
+app.get("/app/costs/export.csv", async (c) => {
+  const pKey = billingPeriodKey(c.req.query("p"));
+  const tab = costTabOf(c.req.query("tab"), "all");
+  const { months, label: periodLabel } = billingWindow(pKey);
+  const { rows: all } = await buildCostInbox(c.env.DB, months);
+  const rows = (tab === "all" ? all : all.filter((r) => r.queue === tab)).sort((a, b) => a.txnDate.localeCompare(b.txnDate));
+  const esc = (v: unknown) => {
+    const t = v == null ? "" : String(v);
+    return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+  };
+  const out = [["Date", "Supplier", "Description", "Account code", "Account group", "Account treatment", "Queue", "Current target", "Rule", "Staff", "Split", "Document", "Amount"].join(",")];
+  let total = 0;
+  for (const r of rows) {
+    total += r.amountC;
+    out.push([
+      formatDMY(r.txnDate), r.supplier, r.description, r.glCode, r.reportGroup, r.treatment,
+      QUEUE_LABEL[r.queue], r.target, r.ruleName, r.employeeName, r.hasSplits ? "yes" : "", r.docKind,
+      (r.amountC / 100).toFixed(2),
+    ].map(esc).join(","));
+  }
+  out.push(["Total", `${rows.length} lines`, periodLabel, "", "", "", tab === "all" ? "All queues" : QUEUE_LABEL[tab], "", "", "", "", "", (total / 100).toFixed(2)].map(esc).join(","));
+  return csvResponse(c, `cost-lines-${tab}-${pKey}.csv`, out.join("\r\n") + "\r\n");
 });
 
 // Director spend: lines whose Xero "Director" tracking option is set, grouped

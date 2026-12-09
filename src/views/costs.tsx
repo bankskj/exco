@@ -11,7 +11,7 @@ const R = (c: number) => formatZAR(Math.round(c / 100));
 // Cost inbox
 // ---------------------------------------------------------------------------
 
-export type CostInboxTab = "unassigned" | "unmatched" | "byrule" | "assigned" | "overhead" | "excluded";
+export type CostInboxTab = "all" | "unassigned" | "unmatched" | "byrule" | "assigned" | "overhead" | "excluded";
 
 const INBOX_TABS: { key: CostInboxTab; label: string }[] = [
   { key: "unassigned", label: "Unassigned" },
@@ -20,7 +20,9 @@ const INBOX_TABS: { key: CostInboxTab; label: string }[] = [
   { key: "assigned", label: "Assigned" },
   { key: "overhead", label: "Overhead" },
   { key: "excluded", label: "Excluded" },
+  { key: "all", label: "All lines" },
 ];
+const QUEUE_NAME: Record<string, string> = Object.fromEntries(INBOX_TABS.map((t) => [t.key, t.label]));
 
 export type CostInboxLine = {
   id: string;
@@ -37,6 +39,8 @@ export type CostInboxLine = {
   employeeName: string | null;
   hasSplits: boolean;
   ruleName: string | null;
+  /** The queue this line sits in (never "all"). */
+  queue: Exclude<CostInboxTab, "all">;
 };
 
 export type CostInboxPageProps = {
@@ -110,6 +114,9 @@ export const CostInboxPage: FC<CostInboxPageProps> = ({
             <a class="btn btn-sm" href="/app/costs/directors">Director spend →</a>
             <a class="btn btn-sm" href="/app/costs/rules">Rules →</a>
             <a class="btn btn-sm" href="/app/costs/chargebacks">Charge-backs →</a>
+            <a class="btn btn-sm" href={`/app/costs/export.csv?p=${periodKey}&tab=${tab}`}>
+              ⬇ Export CSV{tab === "all" ? " (all lines)" : ` (${QUEUE_NAME[tab]})`}
+            </a>
           </div>
         </div>
 
@@ -176,20 +183,21 @@ export const CostInboxPage: FC<CostInboxPageProps> = ({
                       </td>
                       <td class={`num ${l.amountC < 0 ? "neg" : ""}`}>{R(l.amountC)}</td>
                       <td style="text-align:left">
+                        {tab === "all" ? <span class="badge" style="margin-right:6px">{QUEUE_NAME[l.queue]}</span> : null}
                         {l.target}
                         {l.ruleName ? <span class="badge recurring" style="margin-left:6px">{l.ruleName}</span> : null}
                         {l.hasSplits ? <span class="badge manual" style="margin-left:6px">split</span> : null}
                       </td>
                       <td style="text-align:left">
                         <a href={toggleHref} class="btn btn-sm">
-                          {tab === "unmatched" ? "Map payee" : "Assign / split"} {isOpen ? "▲" : "▼"}
+                          {l.queue === "unmatched" ? "Map payee" : "Assign / split"} {isOpen ? "▲" : "▼"}
                         </a>
                       </td>
                     </tr>
                     {isOpen ? (
                       <tr>
                         <td colspan={8} style="text-align:left;background:#0c0f14;padding:16px 20px">
-                          {tab === "unmatched" ? (
+                          {l.queue === "unmatched" ? (
                             <form method="post" action="/app/costs/map-payee" class="row" style="gap:10px">
                               <input type="hidden" name="id" value={l.id} />
                               <input type="hidden" name="p" value={periodKey} />
