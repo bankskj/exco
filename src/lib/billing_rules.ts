@@ -110,3 +110,50 @@ export function applyRuleSplits(amountC: number, rule: CostRule): SplitPiece[] {
   }
   return pieces;
 }
+
+// ---------------------------------------------------------------------------
+// Automatic rule names
+// ---------------------------------------------------------------------------
+
+/** What a rule matches on, as the left side of its name. */
+export function ruleSubject(r: Pick<CostRule, "supplierMatch" | "descriptionMatch" | "glCode">): string {
+  return r.supplierMatch ?? r.descriptionMatch ?? (r.glCode ? `Account ${r.glCode}` : "Rule");
+}
+
+/**
+ * A name that says where the money goes, e.g. "Hetzner → 70% Overhead / 30% General"
+ * or "Cloudflare → Overhead (acct 315)". `targetName` resolves project / staff ids.
+ */
+export function autoRuleName(
+  r: Pick<CostRule, "supplierMatch" | "descriptionMatch" | "glCode" | "mode" | "splits">,
+  targetName: (kind: "project" | "staff", id: string | null) => string,
+): string {
+  const label = (s: CostRule["splits"][number]) =>
+    s.targetKind === "overhead" ? "Overhead" : targetName(s.targetKind, s.targetKind === "staff" ? s.employeeId : s.projectId);
+  let dest: string;
+  if (r.mode === "paye") dest = "staff by PAYE";
+  else if (r.mode === "fixed") {
+    const fixed = r.splits.filter((s) => !s.isRemainder && s.fixedC != null);
+    const rest = r.splits.filter((s) => s.isRemainder);
+    dest = [
+      ...fixed.map((s) => `R ${Math.round((s.fixedC ?? 0) / 100).toLocaleString("en-ZA").replace(/,/g, " ")} ${label(s)}`),
+      ...rest.map((s) => `rest ${label(s)}`),
+    ].join(" / ") || "—";
+  } else {
+    const legs = [...r.splits].filter((s) => (s.pct ?? 0) > 0).sort((a, b) => (b.pct ?? 0) - (a.pct ?? 0));
+    dest = legs.length === 1 ? label(legs[0]) : legs.map((s) => `${Number((s.pct ?? 0).toFixed(2))}% ${label(s)}`).join(" / ") || "—";
+  }
+  const acct = r.glCode && (r.supplierMatch || r.descriptionMatch) ? ` (acct ${r.glCode})` : "";
+  return `${ruleSubject(r)} → ${dest}${acct}`;
+}
+
+/**
+ * True when a rule's name was generated (or follows the generated pattern),
+ * so it can be regenerated when the rule changes. Hand-written names
+ * ("SARS PAYE", "Hosting for ABF") are left alone. Blank counts as automatic.
+ */
+export function isAutoRuleName(name: string, subjects: (string | null)[]): boolean {
+  const n = name.trim();
+  if (!n) return true;
+  return subjects.some((s) => s != null && s !== "" && (n.startsWith(`${s} → `) || n === `${s} split`));
+}

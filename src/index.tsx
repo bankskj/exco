@@ -3606,7 +3606,7 @@ app.post("/app/costs/split", async (c) => {
     if (line?.supplier) {
       const rule: CostRule = {
         id: crypto.randomUUID(),
-        name: `${line.supplier} split`,
+        name: "", // generated from supplier + splits on save
         priority: 100,
         supplierMatch: line.supplier,
         descriptionMatch: null,

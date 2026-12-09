@@ -565,7 +565,13 @@ export const CostRulesPage: FC<CostRulesPageProps> = ({ rules: ruleList, editing
           <form method="post" action="/app/costs/rule">
             {editing.id ? <input type="hidden" name="id" value={editing.id} /> : null}
             <div class="formgrid">
-              <div><label>Name</label><input type="text" name="name" value={editing.name} required /></div>
+              <div>
+                <label>Name <span class="muted" style="font-weight:400">(automatic)</span></label>
+                <input type="text" name="name" value={editing.name} placeholder="leave blank — built from vendor and splits" />
+                <p class="muted" style="font-size:11px;margin:4px 0 0">
+                  Names like “Vendor → 70% Overhead / 30% General” update themselves when the splits change. Type your own name to keep it fixed.
+                </p>
+              </div>
               <div><label>Priority</label><input type="number" name="priority" value={String(editing.priority)} /></div>
               <div><label>Vendor contains <span class="muted" style="font-weight:400">(payee or bank narration)</span></label><input type="text" name="supplier_match" value={editing.supplierMatch ?? ""} /></div>
               <div><label>Description contains</label><input type="text" name="description_match" value={editing.descriptionMatch ?? ""} /></div>

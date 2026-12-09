@@ -23,7 +23,7 @@ import type {
 } from "../lib/billing_types";
 import { fetchBillingDocs, fetchChartOfAccounts, fetchTrackingCategories } from "../lib/xero";
 import type { XeroBillingRevenueRow } from "../lib/xero";
-import { applyRuleSplits, firstMatchingRule } from "../lib/billing_rules";
+import { applyRuleSplits, firstMatchingRule, autoRuleName, isAutoRuleName, ruleSubject } from "../lib/billing_rules";
 import type { MatchableLine, SplitPiece } from "../lib/billing_rules";
 import { getMeta, setMeta } from "./db";
 import { reconcileTable, type OrphanEntry } from "./sync_reconcile";
@@ -1393,6 +1393,18 @@ export async function saveRule(db: D1Database, rule: CostRule, actor: string): P
   // 'paye' mode needs no splits: the engine spreads by the payroll register.
   const id = rule.id || uuid();
   const before = await db.prepare("SELECT id, name, priority, supplier_match, description_match, gl_code, mode, effective_from, effective_to, active FROM cost_rules WHERE id = ?").bind(id).first<any>();
+  // Keep generated names in step with the rule: when the name follows the
+  // "<vendor> → <destination>" pattern (or is blank / the old "<vendor> split"
+  // default), rebuild it from the current match and splits.
+  const subjects = [ruleSubject(rule), before ? ruleSubject({ supplierMatch: before.supplier_match, descriptionMatch: before.description_match, glCode: before.gl_code }) : null];
+  if (isAutoRuleName(rule.name, subjects)) {
+    const pIds = rule.splits.filter((s) => s.targetKind === "project" && s.projectId).map((s) => s.projectId as string);
+    const eIds = rule.splits.filter((s) => s.targetKind === "staff" && s.employeeId).map((s) => s.employeeId as string);
+    const names = new Map<string, string>();
+    if (pIds.length) for (const r of ((await db.prepare(`SELECT id, name FROM projects WHERE id IN (${pIds.map(() => "?").join(",")})`).bind(...pIds).all()).results ?? []) as any[]) names.set(`project:${r.id}`, String(r.name).replace(/^General Sales$/, "General"));
+    if (eIds.length) for (const r of ((await db.prepare(`SELECT id, name FROM employees WHERE id IN (${eIds.map(() => "?").join(",")})`).bind(...eIds).all()).results ?? []) as any[]) names.set(`staff:${r.id}`, String(r.name));
+    rule = { ...rule, name: autoRuleName(rule, (k, tid) => names.get(`${k}:${tid}`) ?? (k === "staff" ? "staff" : "project")) };
+  }
   await db.batch([
     db.prepare(
       "INSERT INTO cost_rules (id, name, priority, supplier_match, description_match, gl_code, mode, effective_from, effective_to, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
