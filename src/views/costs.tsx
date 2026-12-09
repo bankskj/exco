@@ -43,7 +43,12 @@ export type CostInboxLine = {
   queue: Exclude<CostInboxTab, "all">;
 };
 
+export type CostAccountOption = { code: string; name: string; group: string; count: number; totalC: number };
+
 export type CostInboxPageProps = {
+  /** Account codes in the window (All lines filter) and the one selected. */
+  accounts: CostAccountOption[];
+  acct: string | null;
   periodKey: BillingPeriodKey;
   periodLabel: string;
   tab: CostInboxTab;
@@ -95,8 +100,19 @@ export const CostInboxPage: FC<CostInboxPageProps> = ({
   projects,
   staffOptions,
   openSplit,
+  accounts,
+  acct,
 }) => {
-  const base = `/app/costs?p=${periodKey}&tab=${tab}`;
+  const acctQS = acct ? `&acct=${encodeURIComponent(acct)}` : "";
+  const base = `/app/costs?p=${periodKey}&tab=${tab}${acctQS}`;
+  const acctOpt = acct ? accounts.find((a) => a.code === acct) : undefined;
+  // Where the filtered account's lines land, queue by queue.
+  const byQueue = new Map<string, { n: number; c: number }>();
+  if (acct) for (const l of lines) {
+    const q = byQueue.get(l.queue) ?? { n: 0, c: 0 };
+    q.n++; q.c += l.amountC;
+    byQueue.set(l.queue, q);
+  }
   const total = lines.reduce((s, l) => s + l.amountC, 0);
   return (
     <Layout title="Cost inbox" authed section="clients" wide>
@@ -114,8 +130,8 @@ export const CostInboxPage: FC<CostInboxPageProps> = ({
             <a class="btn btn-sm" href="/app/costs/directors">Director spend →</a>
             <a class="btn btn-sm" href="/app/costs/rules">Rules →</a>
             <a class="btn btn-sm" href="/app/costs/chargebacks">Charge-backs →</a>
-            <a class="btn btn-sm" href={`/app/costs/export.csv?p=${periodKey}&tab=${tab}`}>
-              ⬇ Export CSV{tab === "all" ? " (all lines)" : ` (${QUEUE_NAME[tab]})`}
+            <a class="btn btn-sm" href={`/app/costs/export.csv?p=${periodKey}&tab=${tab}${acctQS}`}>
+              ⬇ Export CSV{tab === "all" ? (acct ? ` (account ${acct})` : " (all lines)") : ` (${QUEUE_NAME[tab]})`}
             </a>
           </div>
         </div>
@@ -128,13 +144,40 @@ export const CostInboxPage: FC<CostInboxPageProps> = ({
               </a>
             ))}
           </div>
-          <BillingPeriodTabs active={periodKey} base="/app/costs" extraQS={`tab=${tab}`} />
+          <BillingPeriodTabs active={periodKey} base="/app/costs" extraQS={`tab=${tab}${acctQS}`} />
         </div>
+
+        {tab === "all" ? (
+          <form method="get" action="/app/costs" class="row section-block" style="gap:10px;align-items:center">
+            <input type="hidden" name="p" value={periodKey} />
+            <input type="hidden" name="tab" value="all" />
+            <span class="muted" style="font-size:13px">Account:</span>
+            <select name="acct" onchange="this.form.submit()" style="width:auto;min-width:320px;padding:6px 8px;font-size:13px">
+              <option value="">All accounts ({accounts.length})</option>
+              {accounts.map((a) => (
+                <option value={a.code} selected={a.code === acct}>
+                  {a.code}{a.name ? ` · ${a.name}` : ""} — {a.group} ({a.count} · {R(a.totalC)})
+                </option>
+              ))}
+            </select>
+            <noscript><button class="btn btn-sm" type="submit">Filter</button></noscript>
+            {acct ? <a class="btn btn-sm" href={`/app/costs?p=${periodKey}&tab=all`}>✕ Clear account</a> : null}
+            {acct ? (
+              <span class="muted" style="font-size:13px">
+                {acctOpt ? `${acctOpt.name || acct} lands in: ` : "Lands in: "}
+                {[...byQueue.entries()].map(([q, v], i) => (
+                  <>{i ? " · " : ""}<strong>{QUEUE_NAME[q]}</strong> {v.n} ({R(v.c)})</>
+                ))}
+              </span>
+            ) : null}
+          </form>
+        ) : null}
 
         {/* The bulk bar is its own form; row checkboxes reference it via form="bulkform". */}
         <form id="bulkform" method="post" action="/app/costs/assign" class="row section-block" style="gap:10px">
           <input type="hidden" name="p" value={periodKey} />
           <input type="hidden" name="tab" value={tab} />
+          {acct ? <input type="hidden" name="acct" value={acct} /> : null}
           <span class="muted" style="font-size:13px">Apply to ticked lines:</span>
           <TargetSelect name="target" projects={projects} />
           <button class="btn btn-sm" type="submit">Assign selected</button>
@@ -202,6 +245,7 @@ export const CostInboxPage: FC<CostInboxPageProps> = ({
                               <input type="hidden" name="id" value={l.id} />
                               <input type="hidden" name="p" value={periodKey} />
                               <input type="hidden" name="tab" value={tab} />
+                              {acct ? <input type="hidden" name="acct" value={acct} /> : null}
                               <select name="employee" style="width:auto;min-width:180px;padding:6px 8px;font-size:13px">
                                 {staffOptions.map((s) => <option value={s.id}>{s.name}</option>)}
                               </select>
@@ -225,6 +269,7 @@ export const CostInboxPage: FC<CostInboxPageProps> = ({
                                 <input type="hidden" name="ids" value={l.id} />
                                 <input type="hidden" name="p" value={periodKey} />
                                 <input type="hidden" name="tab" value={tab} />
+                                {acct ? <input type="hidden" name="acct" value={acct} /> : null}
                                 <strong style="font-size:13px">Assign whole line</strong>
                                 <TargetSelect name="target" projects={projects} />
                                 <label style="display:inline-flex;align-items:center;gap:6px;margin:0;font-size:13px">
@@ -237,6 +282,7 @@ export const CostInboxPage: FC<CostInboxPageProps> = ({
                                 <input type="hidden" name="id" value={l.id} />
                                 <input type="hidden" name="p" value={periodKey} />
                                 <input type="hidden" name="tab" value={tab} />
+                                {acct ? <input type="hidden" name="acct" value={acct} /> : null}
                                 <strong style="font-size:13px">…or split it ({R(l.amountC)})</strong>
                                 {/* 12 legs = one per client; empty rows are ignored on save. */}
                                 <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:4px 28px;margin-top:6px;max-width:760px">

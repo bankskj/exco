@@ -71,7 +71,7 @@ import {
 import { getActor } from "./auth";
 import { ClientsSummaryPage, ClientTrackerPage, ProjectViewPage, type BillingPeriodKey, type TrackerAggregate, type TrackerLineItems, type ChargebackNote } from "./views/clients";
 import { AllocationsPage, type AllocationsPageProps } from "./views/allocations";
-import { CostInboxPage, CostRulesPage, DirectorSpendPage, type CostInboxTab, type CostInboxLine, type CostRuleListRow, type CostRuleEditing, type CostRulePreviewRow, type DirectorSpendGroup } from "./views/costs";
+import { CostInboxPage, CostRulesPage, DirectorSpendPage, type CostInboxTab, type CostInboxLine, type CostAccountOption, type CostRuleListRow, type CostRuleEditing, type CostRulePreviewRow, type DirectorSpendGroup } from "./views/costs";
 import { ChargebacksPage } from "./views/chargebacks";
 import { RevenueLinesPage, type RevenueLineRow } from "./views/revenue_lines";
 import { ClientsSettingsPage, type SettingsClient } from "./views/clients_settings";
@@ -3315,12 +3315,14 @@ const QUEUE_LABEL: Record<Exclude<CostInboxTab, "all">, string> = {
 
 /** Every cost line in the window, classified into its inbox queue. */
 async function buildCostInbox(db: D1Database, months: string[]) {
-  const [lines, rules, targets, employees] = await Promise.all([
+  const [lines, rules, targets, employees, glRows] = await Promise.all([
     listCostLinesForPeriods(db, months),
     listRules(db),
     billingTargetOptions(db),
     listEmployees(db),
+    db.prepare("SELECT code, name FROM gl_categories").all<{ code: string; name: string }>(),
   ]);
+  const glName = new Map((glRows.results ?? []).map((g) => [g.code, g.name]));
   const targetLabel = new Map(targets.map((t) => [t.id, t.label]));
   const staffNameOf = new Map(employees.map((e: { id: string; name: string }) => [e.id, e.name]));
   const selectTargets = [...targets, ...employees.map((e: { id: string; name: string }) => ({ id: `staff:${e.id}`, label: `Staff: ${e.name}`, clientId: "" }))];
@@ -3375,8 +3377,21 @@ async function buildCostInbox(db: D1Database, months: string[]) {
       queue: k.tab,
     });
   }
-  return { counts, rows, selectTargets, employees };
+  // Account codes present in the window, for the All lines filter.
+  const acc = new Map<string, CostAccountOption>();
+  for (const r of rows) {
+    const code = r.glCode ?? NO_ACCOUNT;
+    const a = acc.get(code) ?? { code, name: r.glCode ? glName.get(r.glCode) ?? "" : "No account", group: r.reportGroup, count: 0, totalC: 0 };
+    a.count++;
+    a.totalC += r.amountC;
+    acc.set(code, a);
+  }
+  const accounts = [...acc.values()].sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
+  return { counts, rows, selectTargets, employees, accounts };
 }
+
+const NO_ACCOUNT = "(none)";
+const matchesAcct = (r: CostInboxLine, acct: string | null) => !acct || (r.glCode ?? NO_ACCOUNT) === acct;
 
 const costTabOf = (v: string | undefined, dflt: CostInboxTab): CostInboxTab =>
   (COST_TABS as string[]).includes(String(v)) ? (String(v) as CostInboxTab) : dflt;
@@ -3386,8 +3401,9 @@ app.get("/app/costs", async (c) => {
   const pKey = billingPeriodKey(c.req.query("p"));
   const tab = costTabOf(c.req.query("tab"), "unassigned");
   const { months, label: periodLabel } = billingWindow(pKey);
-  const { counts, rows: all, selectTargets, employees } = await buildCostInbox(db, months);
-  const rows = tab === "all" ? all : all.filter((r) => r.queue === tab);
+  const { counts, rows: all, selectTargets, employees, accounts } = await buildCostInbox(db, months);
+  const acct = tab === "all" ? c.req.query("acct") || null : null;
+  const rows = tab === "all" ? all.filter((r) => matchesAcct(r, acct)) : all.filter((r) => r.queue === tab);
   rows.sort((a, b) => Math.abs(b.amountC) - Math.abs(a.amountC));
   return c.html(
     <CostInboxPage
@@ -3399,6 +3415,8 @@ app.get("/app/costs", async (c) => {
       projects={selectTargets}
       staffOptions={employees.map((e: { id: string; name: string }) => ({ id: e.id, name: e.name }))}
       openSplit={c.req.query("split") ?? null}
+      accounts={accounts}
+      acct={acct}
     />,
   );
 });
@@ -3409,7 +3427,8 @@ app.get("/app/costs/export.csv", async (c) => {
   const tab = costTabOf(c.req.query("tab"), "all");
   const { months, label: periodLabel } = billingWindow(pKey);
   const { rows: all } = await buildCostInbox(c.env.DB, months);
-  const rows = (tab === "all" ? all : all.filter((r) => r.queue === tab)).sort((a, b) => a.txnDate.localeCompare(b.txnDate));
+  const acct = tab === "all" ? c.req.query("acct") || null : null;
+  const rows = (tab === "all" ? all.filter((r) => matchesAcct(r, acct)) : all.filter((r) => r.queue === tab)).sort((a, b) => a.txnDate.localeCompare(b.txnDate));
   const esc = (v: unknown) => {
     const t = v == null ? "" : String(v);
     return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
@@ -3424,8 +3443,8 @@ app.get("/app/costs/export.csv", async (c) => {
       (r.amountC / 100).toFixed(2),
     ].map(esc).join(","));
   }
-  out.push(["Total", `${rows.length} lines`, periodLabel, "", "", "", tab === "all" ? "All queues" : QUEUE_LABEL[tab], "", "", "", "", "", (total / 100).toFixed(2)].map(esc).join(","));
-  return csvResponse(c, `cost-lines-${tab}-${pKey}.csv`, out.join("\r\n") + "\r\n");
+  out.push(["Total", `${rows.length} lines`, periodLabel, "", "", "", tab === "all" ? (acct ? `All queues · account ${acct}` : "All queues") : QUEUE_LABEL[tab], "", "", "", "", "", (total / 100).toFixed(2)].map(esc).join(","));
+  return csvResponse(c, `cost-lines-${tab}${acct ? `-${acct.replace(/[^\w.-]/g, "")}` : ""}-${pKey}.csv`, out.join("\r\n") + "\r\n");
 });
 
 // Director spend: lines whose Xero "Director" tracking option is set, grouped
@@ -3505,7 +3524,7 @@ const parseSplitTarget = (target: string, pct: number): { targetKind: BillingTar
         : { targetKind: "project", projectId: target, employeeId: null, pct };
 
 const costsBack = (c: any, b: Record<string, any>, extra = "") =>
-  c.redirect(`/app/costs?p=${String(b.p ?? "month")}&tab=${String(b.tab ?? "unassigned")}${extra}`);
+  c.redirect(`/app/costs?p=${String(b.p ?? "month")}&tab=${String(b.tab ?? "unassigned")}${b.acct ? `&acct=${encodeURIComponent(String(b.acct))}` : ""}${extra}`);
 
 app.post("/app/costs/assign", async (c) => {
   const b = await c.req.parseBody({ all: true });
