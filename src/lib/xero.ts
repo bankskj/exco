@@ -5,6 +5,8 @@ import { getAllMeta, setMeta } from "../data/db";
 
 const AUTH_URL = "https://login.xero.com/identity/connect/authorize";
 const TOKEN_URL = "https://identity.xero.com/connect/token";
+import { houseLabel } from "./labels";
+
 const CONNECTIONS_URL = "https://api.xero.com/connections";
 const REPEATING_URL = "https://api.xero.com/api.xro/2.0/RepeatingInvoices";
 
@@ -954,7 +956,7 @@ export async function fetchBillingDocs(
       out.push({
         sourceRef: li.LineItemID ? String(li.LineItemID) : `${docId}:${i}`,
         glCode: li.AccountCode != null && String(li.AccountCode) !== "" ? String(li.AccountCode) : null,
-        description: li.Description ? String(li.Description) : null,
+        description: li.Description ? houseLabel(String(li.Description)) : null,
         amountC: fx ? Math.round((excl / (rate || 1)) * 100) : Math.round(excl * 100),
         fxRate: fx ? rate : null,
         amountFxC: fx ? Math.round(excl * 100) : null,
